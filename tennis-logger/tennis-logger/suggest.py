@@ -52,6 +52,27 @@ def snapshot(S):
                 if m: m[slot] = now_price((x.get("bookmakerOdds") or {}).get(slug))
     S["snap"] = [m for m in M.values() if m.get("f") or m.get("p")]; S["snapped"] = iso(NOW); print(len(got), "upcoming,", len(ids), "tournaments priced,", len(S["snap"]), "matches with prices")
 
+def probe():
+    """one-time look: does OddsPapi hold PrizePicks' past tennis lines, and for which stats?"""
+    out = dict(t=iso(NOW), matches=[]); ac = call("account") or {}; out["plan"] = [x for s in ac.get("subscriptions", []) for x in (s.get("bookmakers") or {}) if x in ("prizepicks", "fanduel", "draftkings", "betmgm")]
+    want = [("US Open Men", 2), ("US Open Women", 1), ("Wimbledon Men", 1), ("ATP Finals", 1), ("WTA Finals", 1)]; pick = []
+    for f in sorted(os.listdir(grade.DIR), reverse=True):
+        if not f.startswith("20"): continue
+        for fid, m in grade.load(f, {}).items():
+            for i, (w, n) in enumerate(want):
+                if n and w in m["e"] and "qual" not in m["e"].lower(): pick.append((fid, m)); want[i] = (w, n-1); break
+    ids = set()
+    for fid, m in pick[:6]:
+        time.sleep(3.5); d = call("historical-odds", fixtureId=fid, bookmakers="prizepicks"); mk = (((d or {}).get("bookmakers") or {}).get("prizepicks") or {}).get("markets") or {}; ids |= set(mk); row = {}
+        for k, v in list(mk.items())[:60]:
+            pl = {(o, q): h for o, x in (v.get("outcomes") or {}).items() for q, h in (x.get("players") or {}).items()}
+            first = next(iter(pl.items()), None); h = first and (first[1] if isinstance(first[1], list) else [first[1]]); row[k] = dict(series=len(pl), keys=[list(x) for x in list(pl)[:4]], last={x: h[0].get(x) for x in ("price", "active", "createdAt", "limit")} if h else None)
+        out["matches"].append(dict(a=m["a"], b=m["b"], e=m["e"], t=m["t"], markets=row))
+    if ids:
+        for x in call("markets", sportId=12) or []:
+            if str(x.get("marketId")) in ids: out.setdefault("names", {})[str(x["marketId"])] = [x.get("marketName"), x.get("handicap"), x.get("period"), x.get("playerProp")]
+    return out
+
 def court(e, st, a, b):
     n = norm(e)
     for k, v in st["surf"].items():
@@ -84,6 +105,9 @@ def main():
             snapshot(S)
     except (Stop, RuntimeError) as e:
         S["notes"].append("This month's free OddsPapi calls are used up, so only the biggest men's events are checked." if "LIMIT_EXCEEDED" in str(e) else str(e)); ok = "INVALID" not in str(e)
+    if "probe" not in S and grade.KEY and os.path.isdir(grade.DIR):
+        try: S["probe"] = probe(); print("PrizePicks check:", [(m["e"], len(m["markets"])) for m in S["probe"]["matches"]])
+        except (Stop, RuntimeError) as e: S["probe"] = dict(t=iso(NOW), problem=str(e), matches=[])
     items = [dict(a=m["a"], b=m["b"], l="ATP", e=m["event"], start=m["start"], t=m["last"]["t"], f=[m["last"]["fa"], m["last"]["fb"]], p=[m["last"]["pa"], m["last"]["pb"]] if "pa" in m["last"] else None) for m in read("log.json", {}).get("matches", []) if not m.get("result")]
     items += S["snap"]; items = [dict(m) for m in items if when(m["start"]) > NOW]
     L = learned(); mix = L["mix"]["w"] if (L.get("mix") or {}).get("use") else MIX; books = {}
