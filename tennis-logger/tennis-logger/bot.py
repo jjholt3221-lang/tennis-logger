@@ -55,15 +55,38 @@ def find(state, name):
         j = "".join(sorted(k.replace(" ", ""))); c = [q for q in P if "".join(sorted(q.replace(" ", ""))) == j]
     return c[0] if len(c) == 1 else None
 
-def chance(state, a, b, s, five):
-    """model's chance that a beats b"""
+def features(state, a, b, s, five):
+    """how the two players compare on each thing the model looks at"""
     A, B = state["players"][a], state["players"][b]; H = state["h2h"]; h, k = H.get(f"{a}|{b}", 0), H.get(f"{b}|{a}", 0)
     def f(p): return [p["elo"], .5*p["elo"]+.5*p["se"][s], math.log((p["pts"] or 1)+20), -math.log((p["rank"] or 1500)+3), p["sv"], p["rt"],
                       p["age"] or 26, p["ht"] or 185, 0, sum(p["res"])/(len(p["res"])+4), math.log1p(p["n"])]
     d = [x-y for x, y in zip(f(A), f(B))]; d[8] = (h-k)/(h+k+3)
     d = [v/q for v, q in zip(d, state["sd"])]; c = [d[1], d[4], d[5]]
     x = d + [v*five for v in d] + [v*(s == 1) for v in c] + [v*(s == 2) for v in c]
-    return 1/(1+math.exp(-sum(v*w for v, w in zip(x, state["w"]))))
+    return x
+
+def rhythm(p, day):
+    """days since the last match (on a log scale) and matches in the last 3 weeks"""
+    ds = [(day-date.fromisoformat(d)).days for d in (p.get("days") or [p["last"]] if p.get("last") else [])]; ds = [max(x, 0) for x in ds if x > -7]
+    return math.log1p(min(min(ds, default=120), 120)), sum(x <= 21 for x in ds)
+
+def situation(state, a, b, s, five, day, z):
+    """the conditions the model has tended to get wrong, for the correction step; z is the model's first estimate"""
+    A, B = state["players"][a], state["players"][b]; H = state["h2h"]; h, k = H.get(f"{a}|{b}", 0), H.get(f"{b}|{a}", 0)
+    (ra, la), (rb, lb) = rhythm(A, day), rhythm(B, day); r = ra-rb; x, y = A["age"] or 26, B["age"] or 26; n = math.log1p(A["n"])-math.log1p(B["n"])
+    return [z, z*min(abs(z), 3), z*(s == 1), z*(s == 2), z*five, r, (la-lb)/5, (r > 1.5)-(r < -1.5), (x > 32)-(y > 32), (x < 20)-(y < 20), (n < -1.5)-(n > 1.5), (h-k)/(h+k+3)]
+
+def chance(state, a, b, s, five, day=None):
+    """model's chance that a beats b"""
+    z = sum(v*k for v, k in zip(features(state, a, b, s, five), state["w"]))
+    if day and state.get("fix"): z = sum(v*k for v, k in zip(situation(state, a, b, s, five, day, z), state["fix"]))
+    return 1/(1+math.exp(-max(-30, min(30, z))))
+
+def learned():
+    """what grade.py has taught itself so far, if it has proved better than the original"""
+    try:
+        with open(os.path.join(HERE, "grades", "learned.json"), encoding="utf-8") as h: return json.load(h)
+    except (OSError, ValueError): return {}
 
 def learn(state, r):
     """update the ratings with one result row"""
@@ -82,7 +105,7 @@ def learn(state, r):
         A["sv"] = round(a0+.05*(ws-base+(d0-.36)-a0), 5); B["sv"] = round(b0+.05*(ls-base+(c0-.36)-b0), 5)
         A["rt"] = round(c0+.05*(1-ls+base+(b0-.60)-c0), 5); B["rt"] = round(d0+.05*(1-ws+base+(a0-.60)-d0), 5)
     for p, c in ((A, "winner"), (B, "loser")):
-        p["rank"], p["pts"] = num(r[c+"_rank"]), num(r[c+"_rank_points"]); p["age"] = num(r[c+"_age"], p["age"]); p["ht"] = num(r[c+"_ht"], p["ht"]); p["last"] = r["_d"]
+        p["rank"], p["pts"] = num(r[c+"_rank"]), num(r[c+"_rank_points"]); p["age"] = num(r[c+"_age"], p["age"]); p["ht"] = num(r[c+"_ht"], p["ht"]); p["last"] = r["_d"]; p["days"] = (p.get("days") or [])[-39:]+[r["_d"]]
     return a, b
 
 # ---------- results ----------
@@ -126,6 +149,7 @@ def fair(x, y):
         else: hi = k
     return x**-lo
 lg = lambda p: math.log(p/(1-p))
+MIX = [.83, .14]        # weight on bookmaker prices, weight on the model
 
 def signals(m, s):
     """paper bets: which side of FanDuel's price each method likes, if any"""
@@ -138,7 +162,7 @@ def signals(m, s):
     if fresh: pick("pinnacle", fair(pa, pb))
     if m.get("p"):
         pick("model", m["p"]); mk = (lg(f)+lg(fair(pa, pb)))/2 if fresh else lg(f)
-        pick("blend", 1/(1+math.exp(-(.83*mk+.14*lg(m["p"])))))
+        k = MIX; pick("blend", 1/(1+math.exp(-(k[0]*mk+k[1]*lg(m["p"])))))
     if fa != fb: out["favorite"] = dict(side="a" if fa < fb else "b", price=min(fa, fb), edge=None, t=s["t"])
     return out
 
@@ -147,6 +171,8 @@ def odds(state, log):
     sports = json.loads(get(f"{API}/sports/", apiKey=KEY)[0])                      # free
     keys = [s["key"] for s in sports if s["key"].startswith("tennis_atp_") and s.get("active", True)]
     log["tournaments"] = [s.get("title", s["key"]) for s in sports if s["key"] in keys]
+    L = learned(); best = dict(state, **{k: L["atp"][k] for k in ("sd", "w", "fix")}) if L.get("atp") else state
+    if (L.get("mix") or {}).get("use"): MIX[:] = L["mix"]["w"]
     old = {m["id"]: m for m in log["matches"]}; n = 0; soon = NOW+timedelta(hours=HOURS_AHEAD)
     for key in keys:
         ev = json.loads(get(f"{API}/sports/{key}/events", apiKey=KEY)[0])          # free
@@ -173,7 +199,7 @@ def odds(state, log):
             m["start"] = iso(t); m["last"] = s; m["seen"] = m.get("seen", 0)+1; P = state["players"]
             ok = all(k in P and P[k]["n"] >= 20 for k in (m["ka"], m["kb"]))        # too little history: no model estimate
             five = any(key.endswith(x) or x+"_singles" in key for x in SLAMS)
-            m["p"] = round(chance(state, m["ka"], m["kb"], 1 if any(x in key for x in CLAY) else 2 if any(x in key for x in GRASS) else 0, five), 4) if ok else None
+            m["p"] = round(chance(best, m["ka"], m["kb"], 1 if any(x in key for x in CLAY) else 2 if any(x in key for x in GRASS) else 0, five, t.date()), 4) if ok else None
             for k, v in signals(m, s).items(): m["bets"].setdefault(k, v)           # one paper bet per match per method, at the first price that qualified
             n += 1
     return n

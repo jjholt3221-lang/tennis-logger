@@ -8,11 +8,11 @@ It works backwards through 2026 a few hours at a time, then keeps up with new ma
 import csv, gzip, io, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone, date
-from bot import NOW, RES, HERE, ROUND, chance, fair, find, get, iso, learn, lg, norm, num, surf, when
+from bot import MIX, NOW, RES, HERE, ROUND, chance, fair, features, situation, rhythm, find, get, iso, learn, lg, norm, num, surf, when
 
 API = os.environ.get("ODDSPAPI_URL", "https://api.oddspapi.io/v4")
 KEY = os.environ.get("ODDSPAPI_KEY", "").strip()
-MINUTES = float(os.environ.get("GRADE_MINUTES", "110"))     # time allowed per run
+MINUTES = float(os.environ.get("GRADE_MINUTES", "145"))     # time allowed per run
 PAUSE = float(os.environ.get("GRADE_PAUSE", "3.15"))        # the price-history service allows one call every 3 seconds
 START = date(2026, 1, 1)                                    # price history begins here
 LIST_BUDGET = 200                                           # monthly cap on calls that use the free allowance (250)
@@ -53,9 +53,9 @@ def name(n):
     return " ".join(reversed([x.strip() for x in n.split(",", 1)])) if "," in n else n
 def level(cat, t):
     c, t = str(cat or "").upper(), str(t or "").upper()
-    for k, v in (("UTR", "Other"), ("ITF", "ITF"), ("CHALLENGER", "Challenger"), ("125", "WTA 125"), ("WTA", "WTA"), ("ATP", "ATP")):
+    for k, v in (("UTR", "UTR"), ("ITF", "ITF"), ("CHALLENGER", "Challenger"), ("125", "WTA 125"), ("WTA", "WTA"), ("ATP", "ATP")):
         if k in c: return v
-    return "ITF" if "ITF" in t else "Other"
+    return "ITF" if "ITF" in t else "UTR" if t.startswith("UTR") else "Other"
 
 def fixtures(ix, months, a, b):
     """list finished matches FanDuel priced between two dates; one call"""
@@ -108,6 +108,50 @@ def price(fid, m, pin):
     if not (m["f"] or m["fc"]): m["s"] = 2                           # FanDuel had no pre-match price
 
 # ---------- results and model ----------
+# ---------- learning ----------
+def refit(rows, w0, pull, steps=6):
+    """update weights w0 using rows of (features, target 0/1); 'pull' is how strongly to stay near w0"""
+    n = len(w0); w = list(w0); R = range(n)
+    for _ in range(steps):
+        g = [-pull*(w[i]-w0[i]) for i in R]; H = [[pull*(i == j) for j in R] for i in R]
+        for x, y in rows:
+            q = 1/(1+math.exp(-max(-30, min(30, sum(a*b for a, b in zip(x, w)))))); k = q*(1-q); e = y-q
+            nz = [i for i in R if x[i]]
+            for i in nz:
+                g[i] += e*x[i]; v = k*x[i]; h = H[i]
+                for j in nz: h[j] += v*x[j]
+        for i in R:                                          # solve H * step = g
+            m = max(range(i, n), key=lambda r: abs(H[r][i])); H[i], H[m] = H[m], H[i]; g[i], g[m] = g[m], g[i]
+            for r in range(i+1, n):
+                f = H[r][i]/H[i][i]
+                if f:
+                    for c in range(i, n): H[r][c] -= f*H[i][c]
+                    g[r] -= f*g[i]
+        d = [0.]*n
+        for i in reversed(R): d[i] = (g[i]-sum(H[i][j]*d[j] for j in range(i+1, n)))/H[i][i]
+        w = [a+b for a, b in zip(w, d)]
+        if max(map(abs, d)) < 1e-4: break
+    return w
+def prob(x, w): return 1/(1+math.exp(-max(-30, min(30, sum(a*b for a, b in zip(x, w))))))
+
+def monthly(rows, w0, pull, plain=None, first=300, proof=500):
+    """rows: (month, features, target, counts for training), in date order.
+    Each month gets weights fitted only on earlier months. They're used only if, over earlier months, they beat the original.
+    With `plain` given, w0 is a starting point already proven on older seasons: it is used until it falls behind plain.
+    Returns {month: weights to use}, the latest state, and a like-for-like score."""
+    by = defaultdict(list); [by[r[0]].append(r) for r in rows]; use = {}; past = []; sc = dict(n=0, old=0., new=0., oldhit=0, newhit=0); w = list(w0); base = plain or w0
+    for m in sorted(by)+["now"]:
+        w = refit(past, w0, pull) if len(past) >= first else list(w0)
+        ok = (sc["n"] >= proof and sc["new"] < sc["old"]) or (plain is not None and sc["n"] < proof); use[m] = w if ok else list(base)
+        if m == "now": break
+        for _, x, y, t in by[m]:
+            if t:
+                if len(past) >= first or plain:
+                    a, b = prob(x, base), prob(x, w); sc["n"] += 1
+                    sc["old"] -= math.log(a if y else 1-a); sc["new"] -= math.log(b if y else 1-b); sc["oldhit"] += (a > .5) == bool(y); sc["newhit"] += (b > .5) == bool(y)
+        past += [(x, y) for _, x, y, t in by[m] if t]
+    return use, dict(use=ok, w=[round(v, 5) for v in w], trained=len(past), score=sc)
+
 LIMITS = dict(age=(12, 60), ht=(140, 225), rank=(1, 9999), rank_points=(0, 20000))
 def clean(r, fixed):
     """blank out impossible values in a results row, so one typo can't spoil the ratings"""
@@ -144,9 +188,9 @@ def table(tour):
             if r["_d"] <= st["cutoff"] or k in seen: continue
             seen.add(k)
             for c in "surface best_of round".split(): r.setdefault(c, "")
-            clean(r, fixed); rows.append(r)
+            r["_main"] = "challenger" not in f and "quali" not in f; clean(r, fixed); rows.append(r)
     rows.sort(key=lambda r: (r["_d"], ROUND.get(r.get("round"), 5), num(r.get("match_num"), 0)))
-    keys = {}; T = defaultdict(list); pl = st["players"]
+    keys = {}; T = defaultdict(list); pl = st["players"]; X = []; S = []; info = []; flat = []
     def key(n):
         k = norm(n)
         if k not in keys or keys[k] not in pl: keys[k] = find(st, n) or k
@@ -156,11 +200,22 @@ def table(tour):
         if a == b: continue
         sc = r["score"].upper(); wo = any(x in sc for x in ("W/O", "WALKOVER", "DEF")); p = None
         if not wo:
-            if all(k in pl and pl[k]["n"] >= 20 for k in (a, b)): p = chance(st, a, b, surf(r["surface"]), str(r.get("best_of")).split(".")[0] == "5")
+            if all(k in pl and pl[k]["n"] >= 20 for k in (a, b)):
+                p = len(X); f = str(r.get("best_of")).split(".")[0] == "5"; X.append((r["_d"][:7], features(st, a, b, surf(r["surface"]), f), 1, r["_main"]))
+                day = date.fromisoformat(r["_d"]); S.append(situation(st, a, b, surf(r["surface"]), f, day, 1.)); A, B = pl[a], pl[b]
+                info.append((surf(r["surface"]), f, rhythm(A, day)[0], rhythm(B, day)[0], A["age"] or 26, B["age"] or 26, ROUND.get(r.get("round"), 5)))
             learn(st, dict(r, winner_name=pl[a]["name"] if a in pl else r["winner_name"], loser_name=pl[b]["name"] if b in pl else r["loser_name"]))
-        T[frozenset((a, b))].append((r["_d"], a, r["score"], p))
+        flat.append((frozenset((a, b)), r["_d"], a, r["score"], p))
+    use, first = monthly(X, st["w"], 1000); Z = []                                        # step 1: monthly retraining
+    for (m, x, y, t), v in zip(X, S):                                                     # step 2: correct repeated mistakes
+        z = sum(i*j for i, j in zip(x, use[m])); Z.append((m, [z, z*min(abs(z), 3), z*v[2], z*v[3], z*v[4]]+v[5:], y, t))
+    fix, second = monthly(Z, st["fix"], 1000, plain=[1.]+[0.]*11); q = [prob(z[1], fix[z[0]]) for z in Z]; q0 = [prob(x[1], st["w"]) for x in X]
+    for k, d, a, sc, p in flat: T[k].append((d, a, sc, q[p] if p is not None else None))
+    k = [i for i, x in enumerate(X) if x[3]]; L = lambda v: -sum(math.log(v[i]) for i in k)
+    brain = dict(sd=st["sd"], w=use["now"], fix=fix["now"], retrained=first["use"], correcting=second["use"], trained=first["trained"], errors=mistakes(k, q, q0, info),
+                 score=dict(n=len(k), old=L(q0), new=L(q), oldhit=sum(q0[i] > .5 for i in k), newhit=sum(q[i] > .5 for i in k)))
     for k, v in fixed.items(): print(f"{tour}: ignored {len(v)} impossible {k} values, such as {v[:3]}")
-    return T, key, dict(rows=len(rows), files=len(files)-len(bad), ignored={k: [len(v), v[:3]] for k, v in fixed.items()}), bad
+    return T, key, brain, dict(rows=len(rows), files=len(files)-len(bad), ignored={k: [len(v), v[:3]] for k, v in fixed.items()}), bad
 
 def played_a_set(score):
     m = re.match(r"\s*(\d+)-(\d+)", score or "")
@@ -169,10 +224,26 @@ def played_a_set(score):
 
 def quit_(m): return any(x in m.get("sc", "").upper() for x in ("RET", "DEF"))
 
+def mistakes(k, q, q0, info):
+    """where favorites won more or less often than predicted: [label, matches, wins expected, wins, original's expectation, how unusual]"""
+    G = {"on hard courts": lambda i, p, w: i[0] == 0, "on clay": lambda i, p, w: i[0] == 1, "on grass": lambda i, p, w: i[0] == 2, "in best-of-5 matches": lambda i, p, w: i[1],
+         "in near toss-ups (50 to 60%)": lambda i, p, w: p < .6, "given a 60 to 70% chance": lambda i, p, w: .6 <= p < .7, "given a 70 to 80% chance": lambda i, p, w: .7 <= p < .8, "given over 80%": lambda i, p, w: p >= .8,
+         "back from 4 weeks off or more": lambda i, p, w: i[2 if w else 3] > 3.33, "facing someone back from 4 weeks off or more": lambda i, p, w: i[3 if w else 2] > 3.33,
+         "aged 33 or over": lambda i, p, w: i[4 if w else 5] > 32, "facing a teenager": lambda i, p, w: i[5 if w else 4] < 20, "in quarterfinals or later": lambda i, p, w: i[6] >= 8}
+    out = []
+    for label, f in G.items():
+        n = e = v = won = e0 = 0
+        for i in k:
+            w = q[i] > .5; p = q[i] if w else 1-q[i]                     # rows are stored from the winner's side
+            if f(info[i], p, w): n += 1; e += p; v += p*(1-p); won += w; e0 += q0[i] if w else 1-q0[i]
+        if n >= 100: out.append([label, n, round(e, 1), won, round(e0, 1), round((won-e)/math.sqrt(v), 2)])
+    return sorted(out, key=lambda r: -abs(r[5]))
+
 def settle(months):
-    books, info, bad = {}, {}, []
+    books, info, bad, brains = {}, {}, [], {}
     for tour in ("atp", "wta"):
-        T, key, n, b = table(tour); books[tour] = (T, key); info[tour] = n; bad += b
+        T, key, brains[tour], n, b = table(tour); books[tour] = (T, key); info[tour] = n; bad += b
+    if not any(i["rows"] for i in info.values()): raise RuntimeError("The results site can't be reached, so nothing new was settled. Trying again next time.")
     for rows in months.values():
         for m in rows.values():
             if m.get("s") != 1: continue
@@ -189,10 +260,11 @@ def settle(months):
                 up = best[2].upper(); void = "W/O" in up or "WALKOVER" in up or (("RET" in up or "DEF" in up) and (m["l"] in ("ITF", "Other") or not played_a_set(best[2])))
                 m["r"] = "v" if void else best[1]; m["sc"] = best[2]
                 if best[3] is not None: m["m"] = round(best[3] if best[1] == "a" else 1-best[3], 4)
-    return info, bad
+    return info, bad, brains
 
 # ---------- totals ----------
-def bets(m):
+def market(m): return (lg(fair(*m["f"]))+lg(fair(*m["p"])))/2 if m.get("p") else lg(fair(*m["f"]))
+def bets(m, mix=MIX):
     """what each method would have bet, at FanDuel's price 2 hours before the start"""
     f, p = m.get("f"), m.get("p"); out = {}
     if not f: return out
@@ -201,7 +273,7 @@ def bets(m):
         if e[i] > 0: out[k] = ("ab"[i], f[i], e[i])
     if p: pick("pinnacle", fair(*p))
     if m.get("m"):
-        pick("model", m["m"]); mk = (lg(fair(*f))+lg(fair(*p)))/2 if p else lg(fair(*f)); pick("blend", 1/(1+math.exp(-(.83*mk+.14*lg(m["m"])))))
+        pick("model", m["m"]); pick("blend", prob((market(m), lg(m["m"])), mix))
     if f[0] != f[1]:
         i = int(f[1] < f[0]); out["favorite"] = ("ab"[i], f[i], None); out["underdog"] = ("ab"[1-i], f[1-i], None)
     return out
@@ -214,20 +286,25 @@ class Tally:
         a = s.x/s.n; e = 1.96*math.sqrt(max(s.q/s.n-a*a, 0)/(s.n-1)) if s.n > 1 else 0
         return dict(n=s.n, w=s.w, roi=round(a, 4), lo=round(a-e, 4), hi=round(a+e, 4), clv=round(s.c/s.k, 4) if s.k else None)
 
-def summary(months, ix, info):
+def summary(months, ix, info, brains):
     T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0]); hit = [0, 0]; rows = []; c = defaultdict(int)
     ms = [m for r in months.values() for m in r.values()]
     for m in ms:
-        c["listed"] += 1
-        if m.get("s"): c["priced"] += 1
+        if m["l"] in ix.get("skip", ()): c["skipped"] += 1; continue
+        c["listed"] += 1; big = m["l"] in ("ATP", "WTA"); c["biglisted"] += big
+        if m.get("s"): c["priced"] += 1; c["bigpriced"] += big
+        if m.get("s") == 2: c["nofanduel"] += 1
         if m.get("s") == 1 and m.get("r") in ("a", "b") and m.get("i") and not quit_(m): hit[1] += 1; hit[0] += m["i"] == m["r"]
     trust = hit[1] >= 200 and hit[0]/hit[1] >= .985              # use live-price winners only once they have proved accurate
+    won = lambda m: m.get("r") or (m.get("i") if trust else None)
+    seen = sorted((m for m in ms if m.get("s") == 1 and m.get("f") and m.get("m") and won(m) in ("a", "b")), key=lambda m: m["t"])
+    mixes, brains["mix"] = monthly([(m["t"][:7], (market(m), lg(m["m"])), int(won(m) == "a"), True) for m in seen], MIX, 200)
     for m in ms:
         if m.get("s") != 1: continue
         r = m.get("r") or (m.get("i") if trust else None)
         if r == "v": c["void"] += 1; continue
         if r not in ("a", "b"): c["noresult"] += 1; continue
-        c["graded"] += 1; c["live"] += not m.get("r"); q = fair(*m["pc"]) if m.get("pc") else None; B = bets(m)
+        c["graded"] += 1; c["live"] += not m.get("r"); q = fair(*m["pc"]) if m.get("pc") else None; B = bets(m, mixes.get(m["t"][:7], MIX))
         for who, v in (("fanduel", fair(*m["f"]) if m.get("f") else None), ("pinnacle", fair(*m["p"]) if m.get("p") else None), ("model", m.get("m"))):
             if v is not None and m.get("f") and m.get("p") and m.get("m") and v != .5: acc[who][1] += 1; acc[who][0] += (v > .5) == (r == "a")
         for k, (side, pr, e) in B.items():
@@ -240,7 +317,7 @@ def summary(months, ix, info):
     for (k, l), t in T.items(): methods[k][l] = t.out()
     recent = [dict(t=m["t"], a=m["a"], b=m["b"], e=m["e"], l=m["l"], f=m.get("f"), r=r, sc=m.get("sc"), live=not m.get("r"), bet=x and [x[0], x[1]]) for _, m, r, x in rows[:60]]
     return dict(updated=iso(datetime.now(timezone.utc) if not os.environ.get("FAKE_NOW") else NOW), counts=c, listing=ix["next"], methods=methods, acc={k: [v[0], v[1]] for k, v in acc.items()},
-                live=hit, results=info, first=min((x[0] for x in rows), default=None), recent=recent, notes=ix["notes"])
+                live=hit, results=info, brains=brains, first=min((x[0] for x in rows), default=None), recent=recent, skip=ix.get("skip", []), notes=ix["notes"])
 
 def main():
     os.makedirs(DIR, exist_ok=True); t0 = time.monotonic(); ok = True
@@ -263,29 +340,36 @@ def main():
         nxt = date.fromisoformat(ix["next"]) if ix["next"] else today
         while nxt > START and ix["calls"] < LIST_BUDGET:                                    # work back to January 2026, nine days a call
             lo = max(START, nxt-timedelta(days=9)); time.sleep(min(PAUSE, .6)); n = fixtures(ix, months, lo, nxt+timedelta(days=0)); nxt = lo; ix["next"] = str(nxt); print(lo, n, "matches listed")
-        order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1}
+        order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0])
+        for rows in months.values():
+            for m in rows.values():
+                if m["l"] == "Other" and m["e"].upper().startswith("UTR"): m["l"] = "UTR"
+                if m.get("s") in (1, 2): tried[m["l"]][0] += 1; tried[m["l"]][1] += m["s"] == 1
+        rare = lambda l: tried[l][0] >= 150 and tried[l][1] < .05*tried[l][0]                # FanDuel hardly ever prices this tour: skip it
         todo = [(fid, m) for rows in months.values() for fid, m in rows.items() if not m.get("s") and m.get("x", 0) < 3]
-        todo.sort(key=lambda x: x[1]["t"], reverse=True); todo.sort(key=lambda x: order.get(x[1]["l"], 2)); done = fails = 0; t = 0
+        todo.sort(key=lambda x: x[1]["t"], reverse=True); todo.sort(key=lambda x: order.get(x[1]["l"], 4)); done = fails = 0; t = 0
         for fid, m in todo:
             if (time.monotonic()-t0)/60 > limit: break
+            if rare(m["l"]): continue
             time.sleep(max(0, PAUSE-(time.monotonic()-t))); t = time.monotonic()
-            try: price(fid, m, pin); done += 1; fails = 0
+            try: price(fid, m, pin); done += 1; fails = 0; tried[m["l"]][0] += 1; tried[m["l"]][1] += m["s"] == 1
             except RuntimeError as e:
                 m["x"] = m.get("x", 0)+1; fails += 1; print("skipped one:", e)
                 if fails >= 8: raise
-        print(done, "matches priced,", len(todo)-done, "waiting")
+        ix["skip"] = [l for l in tried if rare(l)]; print(done, "matches priced,", sum(not m.get("s") and m["l"] not in ix["skip"] for _, m in todo), "waiting; skipping", ix["skip"], dict(tried))
     except Exception as e:
         if "REQUEST_LIMIT_EXCEEDED" in str(e): e = Stop("This month's free OddsPapi calls are used up. Grading resumes on the 1st.")
         elif KEY: ok = False                                                               # a missing key is shown on the page, not reported as a crash
         ix["notes"].append(str(e) if isinstance(e, (Stop, RuntimeError)) else f"Grader: unexpected {type(e).__name__}: {e}".replace(KEY or "\0", "KEY"))
-    try: info, bad = settle(months); [print("note:", b) for b in bad]
+    try: info, bad, brains = settle(months); [print("note:", b) for b in bad]
     except Exception as e:
-        ok = False; info = {}; tb = e.__traceback__
+        ok = False; info = {}; brains = load("learned.json", {}); tb = e.__traceback__
         while tb.tb_next: tb = tb.tb_next
-        ix["notes"].append(f"Results: unexpected {type(e).__name__} at {os.path.basename(tb.tb_frame.f_code.co_filename)} line {tb.tb_lineno}")
+        ix["notes"].append(str(e) if isinstance(e, RuntimeError) else f"Results: unexpected {type(e).__name__} at {os.path.basename(tb.tb_frame.f_code.co_filename)} line {tb.tb_lineno}")
     for k, v in months.items():
         if json.dumps(v) != before.get(k): save(k+".json", v)
-    save("index.json", ix); s = summary(months, ix, info)
+    save("index.json", ix); s = summary(months, ix, info, brains); save("learned.json", brains)
+    for v in s["brains"].values(): [v.pop(x, None) for x in ("sd", "w", "fix")]
     with open(os.path.join(HERE, "summary.json"), "w", encoding="utf-8") as h: json.dump(s, h, ensure_ascii=False, separators=(",", ":"))
     print(dict(s["counts"])); [print("problem:", x) for x in ix["notes"]]
     return 0 if ok else 1
