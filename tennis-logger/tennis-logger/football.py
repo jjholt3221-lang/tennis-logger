@@ -137,10 +137,13 @@ def views(r, proj, sp, now, w):
     """chance of over at each bookmaker's line, from the books alone and with our projection mixed in (weight w)"""
     if r["k"] == "td":
         y = [1/r[s] for s in "fd" if r.get(s)]; mk = sg(lg(sum(y)/len(y))-.22) if y else None         # yes-only prices: take off a typical bookmaker's cut
+        if mk and proj and not .5 <= proj/mk <= 2: proj = None                                          # that far apart, the books know something we don't
         return dict(mk=mk, mix=sg((1-w)*lg(mk)+w*lg(proj)) if mk and proj else None, own=proj)
     imp = {s: sp.implied(r["k"], r[s][0], fair(r[s][1], r[s][2]), now) for s in "fd" if r.get(s)}; out = dict(imp=imp)
     if imp:
-        m = math.exp(sum(map(math.log, imp.values()))/len(imp)); out["mk"] = m; out["mix"] = math.exp((1-w)*math.log(m)+w*math.log(proj)) if proj else None
+        m = math.exp(sum(map(math.log, imp.values()))/len(imp)); out["mk"] = m
+        if proj and not .6 <= proj/m <= 1.65: proj = None                                                # usually news, such as a starter being out: trust the books
+        out["mix"] = math.exp((1-w)*math.log(m)+w*math.log(proj)) if proj else None
     out["own"] = proj; return out
 
 def picks(r, proj, sp, now, w):
