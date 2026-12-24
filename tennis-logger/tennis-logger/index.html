@@ -1,0 +1,49 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Tennis odds logger</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10151f);--ink:light-dark(#10203a,#eef2f8);--soft:light-dark(#4c5a70,#aab6c9);--line:light-dark(#c9d1dd,#36425a);--tint:light-dark(#e6edf6,#182234);--good:light-dark(#17663a,#7fd6a1);--bad:light-dark(#b3261e,#ff8e84);--court:#1f5fae;--out:#123d78;--ball:#d9f03c}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0}h1{font-size:clamp(32px,5vw,46px)}h2{font-size:clamp(28px,4vw,38px)}p{margin:0;max-width:68ch}
+.band{padding:clamp(24px,4vw,48px) max(16px,5vw)}.band>*{max-width:1100px;margin-inline:auto}.band>*+*{margin-top:14px}
+#top{background:var(--out);color:#fff}#problem{background:#fff;color:#8c1d18;padding:12px 14px;font-weight:600}
+#court{position:relative;display:grid;grid-template-columns:1fr 1fr;background:var(--court);border:3px solid #fff;min-height:230px}
+#court i{position:absolute;background:#fff}#court div{position:relative;display:grid;align-content:center;justify-items:center;text-align:center;padding:24px 12px;gap:4px}#court span{background:var(--court);padding:0 8px}#court .big{font-size:clamp(40px,11vw,104px);white-space:nowrap;line-height:.95}#court div:first-of-type .big{color:var(--ball)}
+.m{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,5.4em);gap:2px 8px;padding:14px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}.m>*{text-align:right}.m>:nth-child(4n+1){text-align:left}.m small,.s{color:var(--soft);font-size:15px}.m .f{grid-column:1/-1;text-align:left;font-size:15px;color:var(--soft)}
+.r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:16px 0;border-top:1px solid var(--line)}.r .big{font-size:34px;text-align:right}.r small{color:var(--soft);font-size:15px}
+#ways{background:var(--tint)}.l{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;padding:10px 0;border-top:1px solid var(--line)}.l small{color:var(--soft);font-size:15px}.l>:nth-child(even){text-align:right}
+button{font:600 16px Barlow,system-ui,sans-serif;min-height:44px;padding:0 18px;border:1.5px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}:focus-visible{outline:3px solid var(--court);outline-offset:2px}
+@media(max-width:560px){.m{grid-template-columns:minmax(0,1fr) repeat(3,3.9em);font-size:15px}}
+</style></head><body>
+<section class="band" id="top"><h1>Tennis odds logger</h1><p id="status">Loading the log</p><p id="problem" role="alert" hidden></p>
+<div id="court"><i style="left:0;right:0;top:12%;height:2px"></i><i style="left:0;right:0;bottom:12%;height:2px"></i><i style="left:calc(50% - 3px);top:-3%;bottom:-3%;width:6px"></i><div><span>Matches finished</span><span class="big" id="n">0</span><span>of 300 needed for a first read</span></div><div><span>FanDuel v Pinnacle method</span><span class="big" id="roi">–</span><span id="roi2">no paper bets settled yet</span></div></div></section>
+<section class="band"><h2>Coming up</h2><p>Under each match are the paper bets logged so far, by method.</p><div id="next"></div></section>
+<section class="band" id="ways"><h2>How each method is doing on paper</h2><p>Every method places one pretend $1 bet per match, at the first FanDuel price it likes. The range shows where the true return could plausibly be.</p><div id="tab"></div><p class="s">"Against the closing line" compares the price taken with Pinnacle’s fair price at the last check before the match. Staying above zero there is the earliest sign of a real edge. Retirements and walkovers are left out.</p></section>
+<section class="band"><h2>Finished matches</h2><div id="log"></div><button id="more" hidden>Show all</button>
+<p class="s">Odds from The Odds API. Results from TennisMyLife and ratings from Jeff Sackmann / Tennis Abstract (CC BY-NC-SA 4.0), non-commercial use. This page records pretend bets only and is not betting advice. If betting stops being fun, call 1-800-GAMBLER.</p></section>
+<script>{
+const $=i=>document.getElementById(i),E=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const W=[['pinnacle','FanDuel pays more than Pinnacle’s fair price'],['blend','Bookmaker prices plus our model'],['model','Our model alone'],['favorite','Bet every favorite (for comparison)']];
+const lab={pinnacle:'FanDuel v Pinnacle',blend:'Prices plus model',model:'Model alone'};
+const us=d=>!d?'–':d>=2?'+'+Math.round((d-1)*100):'\u2212'+Math.round(100/(d-1)),pc=x=>x==null?'–':Math.round(100*x)+'%',sg=(x,k=1)=>(x<0?'\u2212':'+')+Math.abs(100*x).toFixed(k)+'%';
+const fair=(x,y)=>{if(!x||!y)return null;let l=.3,h=4;for(let i=0;i<50;i++){const k=(l+h)/2;x**-k+y**-k>1?l=k:h=k}return x**-l};
+const time=(s,o)=>new Date(s).toLocaleString('en-US',o),ago=s=>{const m=Math.max(0,Math.round((Date.now()-new Date(s))/6e4));return m<2?'just now':m<90?m+' minutes ago':m<2880?Math.round(m/60)+' hours ago':Math.round(m/1440)+' days ago'};
+let all=false,D;
+function stats(k){let n=0,s=0,q=0,c=0,cn=0;for(const m of D.matches){const b=m.bets[k];if(!b||!/^[ab]$/.test(m.result||''))continue;const r=b.side==m.result?b.price-1:-1;n++;s+=r;q+=r*r;const f=m.last.pu?fair(m.last.pa,m.last.pb):null;if(f){c+=(b.side=='a'?f:1-f)*b.price-1;cn++}}
+ const a=n?s/n:0,e=n>1?1.96*Math.sqrt(Math.max(q/n-a*a,0)/(n-1)):0;return{n,a,lo:a-e,hi:a+e,c:cn?c/cn:null}}
+function draw(){const M=D.matches,done=M.filter(m=>/^[ab]$/.test(m.result||'')),now=Date.now(),up=M.filter(m=>!m.result&&new Date(m.start)>now).sort((a,b)=>a.start<b.start?-1:1);
+ $('status').textContent=D.updated?`Checked ${ago(D.updated)}. It checks about every 3 hours.${D.credits!=null?` ${D.credits} free odds credits left this month.`:''}`:'Waiting for the first run.';
+ const old=D.updated&&now-new Date(D.updated)>12*36e5,P=[...(D.notes||[]),...(old?['The logger hasn’t run in over 12 hours. Open the Actions tab on GitHub to check it.']:[])];$('problem').hidden=!P.length;$('problem').textContent=P.join(' ');
+ $('n').textContent=done.length;const S=stats('pinnacle');if(S.n){$('roi').textContent=sg(S.a,0);$('roi2').textContent=`return on ${S.n} paper bets`}
+ $('next').innerHTML=up.length?up.slice(0,40).map(m=>{const l=m.last,f=l.pu?fair(l.pa,l.pb):null,b=Object.keys(lab).filter(k=>m.bets[k]).map(k=>`${lab[k]}: ${E(m[m.bets[k].side].split(' ').slice(1).join(' ')||m[m.bets[k].side])} ${us(m.bets[k].price)}`);
+  return`<div class="m"><small>${E(m.event)}, ${time(m.start,{weekday:'short',hour:'numeric',minute:'2-digit'})}</small><small>FanDuel</small><small>Pinnacle</small><small>Model</small><span>${E(m.a)}</span><span>${us(l.fa)}</span><span>${pc(f)}</span><span>${pc(m.p)}</span><span>${E(m.b)}</span><span>${us(l.fb)}</span><span>${f==null?'–':pc(1-f)}</span><span>${m.p==null?'–':pc(1-m.p)}</span>${b.length?`<span class="f">${b.join(', ')}</span>`:''}</div>`}).join('')
+  :`<p>${(D.tournaments||[]).length?'No matches with FanDuel odds in the next day.':'No covered men’s tournament has odds right now. The logger covers Grand Slams, 1000s and 500s, and starts by itself when one opens.'}</p>`;
+ $('tab').innerHTML=W.map(([k,t])=>{const s=stats(k),v=s.n<300?'Too early to tell':s.lo>0?'Looks profitable so far':s.hi<0?'Losing money':'Could be luck either way';
+  return`<div class="r"><span><b>${t}</b><br>${s.n?`${v}. ${s.n} bets, plausible range ${sg(s.lo,0)} to ${sg(s.hi,0)}.`:'No bets settled yet.'}${s.c!=null?`<br><small>Against the closing line: ${sg(s.c)} per bet</small>`:''}</span><span class="big" style="color:var(--${s.a<0?'bad':'ink'})">${s.n?sg(s.a):'–'}</span></div>`}).join('');
+ const F=M.filter(m=>m.result).sort((a,b)=>a.start<b.start?1:-1);
+ $('log').innerHTML=F.length?F.slice(0,all?1e4:20).map(m=>{const w=m.result,b=m.bets.pinnacle,ok=/^[ab]$/.test(w),won=ok?`${E(m[w])} beat ${E(m[w=='a'?'b':'a'])}`:`${E(m.a)} v ${E(m.b)}`;
+  return`<div class="l"><span>${won}</span><span>${!ok||!b?'–':b.side==w?`<b style="color:var(--good)">+$${(b.price-1).toFixed(2)}</b>`:`<b style="color:var(--bad)">\u2212$1.00</b>`}</span><small>${time(m.start,{month:'short',day:'numeric'})}, ${E(m.event)}${w=='void'?', retired or walkover':w=='unknown'?', no result found':' '+E(m.score)}</small><small>FanDuel v Pinnacle bet</small></div>`}).join(''):'<p>Nothing yet. Results usually arrive within a day of each match.</p>';
+ $('more').hidden=all||F.length<=20;$('more').textContent=`Show all ${F.length}`}
+$('more').onclick=()=>{all=true;draw()};
+const load=()=>fetch('log.json?'+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{D=d;draw()}).catch(()=>{if(!D)$('status').textContent='The log didn’t load. Refresh the page to try again.'});
+load();setInterval(load,6e5);
+}</script></body></html>
