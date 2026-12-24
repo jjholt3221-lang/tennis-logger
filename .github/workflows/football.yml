@@ -22,6 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: pip install --quiet pandas scikit-learn
+      - uses: actions/cache@v6           # past seasons never change, so download them once
+        with:
+          path: tennis-logger/tennis-logger/nfl_cache
+          key: nfl-seasons-v1
       - id: football
         run: python3 -u football.py
         continue-on-error: true

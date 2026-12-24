@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
-import grade, news
+import grade, news, nfl_features as nf
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
 from nfl_lines import BOOKS, PP, VERSION, agree, catalogue as build, lines, slim
@@ -61,7 +61,7 @@ def frame():
     todo = g[(g.season == SEASON) & (g.kick > NOW-timedelta(hours=5)) & (g.kick < NOW+timedelta(days=7)) & ~g.game_id.isin(set(d.game_id))]
     new = []
     if len(todo):
-        ros = pd.read_csv(table(f"{NFLV}/weekly_rosters/roster_weekly_{SEASON}.csv", "ros.csv"), low_memory=False); ros = ros[ros.week == ros.week.max()]
+        ros = pd.read_csv(table(f"{NFLV}/weekly_rosters/roster_weekly_{SEASON}.csv", f"ro{SEASON}.csv"), low_memory=False); ros = ros[ros.week == ros.week.max()]
         out = ros[ros.status.isin(["ACT", "INA"])].dropna(subset=["gsis_id"]).drop_duplicates("gsis_id"); active = dict(zip(out.gsis_id, out.team))
         last = d[d.season == SEASON].sort_values("week").groupby("player_id").tail(1); side = {}
         for r in todo.itertuples(): side[r.home_team] = (r, r.away_team); side[r.away_team] = (r, r.home_team)
@@ -84,19 +84,31 @@ def frame():
             o = x.opponent_team.iloc[0]; pa, ra = x.attempts.sum(), x.carries.sum(); T[t, "pa"].append(pa); T[t, "ra"].append(ra)
             for k, v in (("py", x.passing_yards.sum()), ("ry", x.rushing_yards.sum()), ("pa", pa), ("ra", ra)): D[o, k].append(v)
             for q, z in x.groupby("position"): D[o, "td"+q].append(z.td.mean())
-    return pd.concat([d, pd.DataFrame(rows, columns=FEATS).add_prefix("f_")], axis=1), g
+    d = pd.concat([d, pd.DataFrame(rows, columns=FEATS).add_prefix("f_")], axis=1)
+    ys = range(2018, SEASON+1); get = lambda url, n, y: table(f"{NFLV}/{url}", n, y == SEASON)               # older seasons come from the saved copy
+    sn = {y: get(f"snap_counts/snap_counts_{y}.csv", f"sn{y}.csv", y) for y in ys}
+    S = {y: nf.season(get(f"pbp/play_by_play_{y}.csv.gz", f"pbp{y}.csv.gz", y), sn[y]) for y in ys}
+    out, tag = nf.status({y: get(f"weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y) for y in ys}, {y: get(f"injuries/injuries_{y}.csv", f"in{y}.csv", y) for y in ys}, sn)
+    return pd.concat([d, nf.extras(d, g, S, out, tag)], axis=1), g
 
 def role(d, k): return (d.f_n >= 3) & {"pass": (d.position == "QB") & (d.f_pa >= 15) & (d.f_lpa >= 15), "rush": d.f_ca >= 3, "rec": d.f_tg >= 1.5, "td": (d.f_ca+d.f_tg >= 2)}[k]
+X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]]
+USE = {"pass": X_(*nf.GROUPS), "rush": X_("usage", "health"), "rec": X_("usage", "health"), "td": X_("usage", "health")}      # only the groups that helped on seasons the model hadn't seen
+TREES = {"pass": dict(max_iter=200, max_leaf_nodes=8, min_samples_leaf=60), "rush": dict(max_iter=250, max_leaf_nodes=12, min_samples_leaf=120)}
 def project(d):
-    """walk forward: each block of weeks is predicted by a model that has only seen earlier weeks"""
-    X = ["f_"+f for f in FEATS]; t = d.season*100+d.week; blocks = [(s*100, (s+1)*100) for s in range(2021, SEASON)]+[(SEASON*100+a, SEASON*100+b) for a, b in ((0, 5), (5, 9), (9, 13), (13, 17), (17, 30))]
-    for k in ("pass", "rush", "rec", "td"):
+    """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; three slightly different ones are averaged"""
+    t = d.season*100+d.week; blocks = [(s*100, (s+1)*100) for s in range(2021, SEASON)]+[(SEASON*100+a, SEASON*100+b) for a, b in ((0, 5), (5, 9), (9, 13), (13, 17), (17, 30))]
+    for k, X in USE.items():
         ok = role(d, k); out = pd.Series(np.nan, index=d.index)
         for a, b in blocks:
             tr = ok & (t < a) & (d.future == 0); te = ok & (t >= a) & (t < b)
             if not te.any(): continue
-            if k == "td": out[te] = HC(max_iter=150, learning_rate=.04, max_leaf_nodes=6, min_samples_leaf=100, random_state=0).fit(d.loc[tr, X], d.td[tr]).predict_proba(d.loc[te, X])[:, 1]
-            else: out[te] = np.maximum(HR(loss="absolute_error", max_iter=200, learning_rate=.04, max_leaf_nodes=8, min_samples_leaf=60, random_state=0).fit(d.loc[tr, X], d[STATS[k][0]][tr]).predict(d.loc[te, X]), 1)
+            P = []
+            for seed in (0, 1, 2):
+                o = dict(learning_rate=.04, max_features=.4, random_state=seed, **TREES.get(k, TREES["rush"]))
+                if k == "td": P.append(HC(**o).fit(d.loc[tr, X], d.td[tr]).predict_proba(d.loc[te, X])[:, 1])
+                else: P.append(np.maximum(HR(loss="absolute_error", **o).fit(d.loc[tr, X], d[STATS[k][0]][tr]).predict(d.loc[te, X]), 1))
+            out[te] = np.mean(P, axis=0)
         d["p_"+k] = out
     return d
 
@@ -207,7 +219,7 @@ def main():
     names = {k: nm(v) for k, v in S["names"].items()}
     # ---------- grade ----------
     d["nm"] = d.player_display_name.map(nm); now = d[d.season == SEASON]; rowof = {(r.game_id, r.nm): r for r in now.itertuples()}
-    sn = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{SEASON}.csv", "snap.csv"), low_memory=False); played = {(a, nm(b)) for a, b, c in zip(sn.game_id, sn.player, sn.offense_snaps) if c > 0}; donegames = set(sn.game_id)
+    sn = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{SEASON}.csv", f"sn{SEASON}.csv"), low_memory=False); played = {(a, nm(b)) for a, b, c in zip(sn.game_id, sn.player, sn.offense_snaps) if c > 0}; donegames = set(sn.game_id)
     T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0.]); unknown = total = odd = 0; done = []; trial = {w: [0., 0] for w in (0., .1, .2, .3, .45)}; w = .15; lastwk = None
     weekof = dict(zip(g.game_id, g.season*100+g.week)); have = {x["g"]: read(f"grades/nfl/{x['g']}.json", None) for x in S["games"].values()}; G = sorted((x for x in S["games"].values() if (have[x["g"]] or {}).get("v") == VERSION and x["g"] in donegames), key=lambda x: x["t"])
     for x in G:
@@ -239,7 +251,7 @@ def main():
     # ---------- coming games ----------
     fut = now[(now.future == 1) & (now.kick > NOW)]; inj = {}
     try:
-        i = pd.read_csv(table(f"{NFLV}/injuries/injuries_{SEASON}.csv", "inj.csv"), low_memory=False); i = i[i.week == i.week.max()]; wk = int(i.week.max())
+        i = pd.read_csv(table(f"{NFLV}/injuries/injuries_{SEASON}.csv", f"in{SEASON}.csv"), low_memory=False); i = i[i.week == i.week.max()]; wk = int(i.week.max())
         for r in i.itertuples(): inj[r.gsis_id, wk] = [r.report_status if isinstance(r.report_status, str) else "", r.report_primary_injury if isinstance(r.report_primary_injury, str) else r.practice_primary_injury if isinstance(r.practice_primary_injury, str) else "", r.practice_status if isinstance(r.practice_status, str) else ""]
     except Exception: S["notes"].append("The injury report couldn't be read.")
     P = []; at = {}
