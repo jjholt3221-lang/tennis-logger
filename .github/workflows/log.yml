@@ -33,7 +33,7 @@ jobs:
           git diff --cached --quiet || git commit -m "Update grades"
           for i in 1 2 3; do git pull --rebase --autostash && git push && break; sleep 5; done
           mkdir site
-          for f in index.html bets.html log.json summary.json suggest.json; do [ -f $f ] && cp $f site/; done; true
+          for f in index.html bets.html log.json summary.json suggest.json football.html football.json; do [ -f $f ] && cp $f site/; done; true
       - uses: actions/upload-pages-artifact@v5
         with:
           path: tennis-logger/tennis-logger/site
