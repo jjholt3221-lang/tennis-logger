@@ -18,7 +18,7 @@ jobs:
         working-directory: tennis-logger/tennis-logger
     environment:
       name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+      url: ${{ steps.pages.outputs.page_url || steps.pages2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - id: bot
@@ -43,6 +43,12 @@ jobs:
         with:
           path: tennis-logger/tennis-logger/site
       - id: pages
+        uses: actions/deploy-pages@v5
+        continue-on-error: true      # GitHub sometimes can't find the page files right away
+      - if: steps.pages.outcome == 'failure'
+        run: sleep 45
+      - id: pages2
+        if: steps.pages.outcome == 'failure'
         uses: actions/deploy-pages@v5
       - if: steps.bot.outcome == 'failure' || steps.suggest.outcome == 'failure'
         run: echo "The logger hit a problem. Open the bot.py and suggest.py steps above." && exit 1
