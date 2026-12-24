@@ -183,8 +183,8 @@ def main():
     if S.get("v") != VERSION: S.update(v=VERSION, history=[])                                    # drop suggestions made from misread lines
     if S["month"] != NOW.strftime("%Y-%m"): S["month"] = NOW.strftime("%Y-%m"); S["calls"] = 0
     d, g, habits = frame(); L = S.get("learn") or {}
-    if L.get("v") != 1 or NOW-when(L["t"]) > timedelta(days=6.5):                                # once a week, retest which play data earns its place
-        try: L = S["learn"] = dict(v=1, t=iso(NOW), tests=pl.learn(d, role, USE, TREES, STATS, SEASON)); print("play data:", {k: [g for g, x in v.items() if x["on"]] for k, v in L["tests"].items()})
+    if L.get("v") != 2 or NOW-when(L["t"]) > timedelta(days=6.5):                                # once a week, retest which play data earns its place
+        try: L = S["learn"] = dict(v=2, t=iso(NOW), tests=pl.learn(d, role, USE, TREES, STATS, SEASON)); print("play data:", {k: [g for g, x in v.items() if x["on"]] for k, v in L["tests"].items()})
         except Exception as e: S["notes"].append("The weekly test of play data didn't finish."); print("learn:", repr(e))
     use = {k: X+["y_"+c for n, x in (L.get("tests") or {}).get(k, {}).items() if x["on"] for c in pl.PLAYS[n]] for k, X in USE.items()}
     d = project(d, use); sp = Spread(d); print(len(d), "player games,", int(d.future.sum()), "coming up")

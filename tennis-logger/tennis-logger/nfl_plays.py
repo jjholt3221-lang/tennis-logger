@@ -82,8 +82,8 @@ def extras(d, years, pbp, snaps, table, cache):
         if a and b: a, b = np.mean(a, axis=0), np.mean(b, axis=0); book[t] = [round(float(x), 3) for x in (a[0], a[1], a[3], a[5], b[0], np.nanmean([z[0] for z in m]) if m else 0)]
     return pd.DataFrame(R, columns=["y_"+c for c in cols], index=d.index), dict(teams=book, man=max((int(k[0][:4]) for k in cov), default=None))
 
-def learn(d, role, use, trees, stats, season, seeds=(0, 1)):
-    """does each group make projections better on seasons the model hadn't seen? Keep it only where the gain is bigger than chance would usually give"""
+def learn(d, role, use, trees, stats, season, seeds=range(6)):
+    """does each group make projections better on seasons the model hadn't seen? Keep it only where the gain is at least twice its margin of error and shows up in most seasons"""
     out = {}
     for k, base in use.items():
         ok = role(d, k) & (d.future == 0); y = d["td"] if k == "td" else d[stats[k][0]]
@@ -100,5 +100,5 @@ def learn(d, role, use, trees, stats, season, seeds=(0, 1)):
         for g, c in PLAYS.items():
             if k == "pass" and g != "calls" or k == "rush" and g != "calls": continue
             years = range(max(season-4, 2024) if g == "calls" else season-4, season+1); new = loss(base+["y_"+x for x in c], years); q = first[new.index]-new; m = first[new.index].mean(); by = q.groupby(d.season[q.index]).mean()
-            gain, se = 100*q.mean()/m, 100*q.std()/len(q)**.5/m; out[k][g] = dict(gain=round(float(gain), 3), se=round(float(se), 3), n=len(q), on=bool(gain > 1.25*se and (by > 0).mean() > .5))
+            gain, se = 100*q.mean()/m, 100*q.std()/len(q)**.5/m; out[k][g] = dict(gain=round(float(gain), 3), se=round(float(se), 3), n=len(q), on=bool(gain > 2*se and (by > 0).mean() > .5))
     return out
