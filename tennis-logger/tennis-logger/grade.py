@@ -325,6 +325,38 @@ def summary(months, ix, info, brains):
     return dict(updated=iso(datetime.now(timezone.utc) if not os.environ.get("FAKE_NOW") else NOW), counts=c, listing=ix["next"], methods=methods, acc={k: [v[0], v[1]] for k, v in acc.items()},
                 live=hit, results=info, brains=brains, first=min((x[0] for x in rows), default=None), recent=recent, skip=ix.get("skip", []), notes=ix["notes"])
 
+def football(t0, minutes=25):
+    """past NFL lines for football.py, 75 minutes before kickoff. Done here because only one job at a time can use the price-history service."""
+    import nfl_lines as L
+    try:
+        with open(os.path.join(HERE, "football", "state.json"), encoding="utf-8") as h: games = json.load(h)["games"]
+        with open(os.path.join(HERE, "football_markets.json"), encoding="utf-8") as h: cat = json.load(h)
+    except (OSError, ValueError, KeyError): return 0
+    if cat.get("v") != L.VERSION: return 0
+    os.makedirs(P("nfl"), exist_ok=True); n = 0; t = 0; fails = 0
+    for fid, x in sorted(games.items(), key=lambda q: q[1]["t"], reverse=True):
+        f = f"nfl/{x['g']}.json"
+        if load(f, {}).get("v") == L.VERSION: continue
+        if (time.monotonic()-t0)/60 > minutes or fails >= 5: break
+        time.sleep(max(0, PAUSE+1.3-(time.monotonic()-t))); t = time.monotonic()
+        try: rows = L.gather((call("historical-odds", fixtureId=fid, bookmakers=",".join(L.BOOKS)) or {}).get("bookmakers") or {}, cat, when(x["t"])-timedelta(minutes=75), {}); fails = 0
+        except RuntimeError as e: fails += 1; print("skipped", x["g"], e); continue
+        save(f, dict(v=L.VERSION, rows=rows)); n += 1
+    print(n, "NFL games' past lines fetched"); return n
+
+def probe(months):
+    """one-time look: does OddsPapi hold PrizePicks' past tennis lines, and for which stats?"""
+    want = [("US Open Men", 2), ("US Open Women", 1), ("Wimbledon Men", 1), ("ATP Finals", 1), ("WTA Finals", 1)]; pick = []; ids = set(); out = dict(matches=[])
+    for f in sorted(months, reverse=True):
+        for fid, m in months[f].items():
+            for i, (w, n) in enumerate(want):
+                if n and w in m["e"]: pick.append((fid, m)); want[i] = (w, n-1); break
+    for fid, m in pick:
+        time.sleep(PAUSE+.5); mk = (((call("historical-odds", fixtureId=fid, bookmakers="prizepicks") or {}).get("bookmakers") or {}).get("prizepicks") or {}).get("markets") or {}; ids |= set(mk)
+        out["matches"].append(dict(a=m["a"], b=m["b"], e=m["e"], markets=sorted(mk)[:80], players=sorted({q for v in mk.values() for o in (v.get("outcomes") or {}).values() for q in (o.get("players") or {})})[:12]))
+    if ids: out["names"] = {str(x["marketId"]): [x.get("marketName"), x.get("handicap"), x.get("period")] for x in call("markets", sportId=12) or [] if str(x.get("marketId")) in ids}
+    save("probe.json", out); print("PrizePicks tennis check:", [(m["e"], len(m["markets"])) for m in out["matches"]])
+
 def main():
     os.makedirs(DIR, exist_ok=True); t0 = time.monotonic(); ok = True
     ix = load("index.json", dict(next=None, latest=None, calls=0, month="")); ix["notes"] = []
@@ -340,12 +372,19 @@ def main():
         pin = next((x for x in ("pinnacle", "pinnacle+30", "pinnacle+5", "ps3838", "pin88") if x in have), None if have else "pinnacle+30")
         if have and "fanduel" not in have: raise Stop("This OddsPapi plan doesn't include FanDuel.")
         if not pin: ix["notes"].append("This OddsPapi plan doesn't include Pinnacle, so only the model is compared.")
+        try: nfl = football(t0)
+        except Stop: raise
+        except Exception as e: nfl = 0; print("NFL lines failed:", type(e).__name__, e)
+        if nfl: limit = min(limit, 45)                                                      # finish early so the football page gets its numbers soon
         today = NOW.date(); last = ix["latest"] and when(ix["latest"])
         if (not last or NOW-last > timedelta(hours=20)) and ix["calls"] < LIST_BUDGET:       # newest matches, once a day
             n = fixtures(ix, months, today-timedelta(days=2), today+timedelta(days=1)); ix["latest"] = iso(NOW); print(n, "new matches listed")
         nxt = date.fromisoformat(ix["next"]) if ix["next"] else today
         while nxt > START and ix["calls"] < LIST_BUDGET:                                    # work back to January 2026, nine days a call
             lo = max(START, nxt-timedelta(days=9)); time.sleep(min(PAUSE, .6)); n = fixtures(ix, months, lo, nxt+timedelta(days=0)); nxt = lo; ix["next"] = str(nxt); print(lo, n, "matches listed")
+        if not os.path.exists(P("probe.json")):
+            try: probe(months)
+            except Exception as e: print("PrizePicks tennis check failed:", type(e).__name__, e)
         order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0])
         for rows in months.values():
             for m in rows.values():

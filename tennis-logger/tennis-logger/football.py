@@ -14,16 +14,15 @@ from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientB
 import grade, news
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
+from nfl_lines import BOOKS, PP, VERSION, agree, catalogue as build, lines, slim
 warnings.filterwarnings("ignore")
 
 NFLV = os.environ.get("NFL_URL", "https://github.com/nflverse/nflverse-data/releases/download"); GAMES = os.environ.get("GAMES_URL", "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv")
 CACHE = os.environ.get("NFL_CACHE", os.path.join(HERE, "nfl_cache")); SEASON = NOW.year if NOW.month >= 8 else NOW.year-1
 BUDGET = 60             # this script's monthly share of OddsPapi's 250 free calls
-MINUTES = 25
-PP = 3**.5              # PrizePicks: a 2-pick Power Play pays 3x, so each pick is worth 1.73x and needs 57.7% to break even
+# PrizePicks: a 2-pick Power Play pays 3x, so each pick is worth PP = 1.73x and needs 57.7% to break even
 STATS = {"pass": ("passing_yards", "Passing yards"), "rush": ("rushing_yards", "Rushing yards"), "rec": ("receiving_yards", "Receiving yards")}
-KIND = [("pass", re.compile(r"^Over Under (Player )?Pass(ing)? Yards( \(|$)", re.I)), ("rush", re.compile(r"^Over Under (Player )?Rush(ing)? Yards( \(|$)", re.I)), ("rec", re.compile(r"^Over Under (Player )?Rec(eiving)? Yards( \(|$)", re.I)), ("td", re.compile(r"^Player To Score TD( \(|$)", re.I))]
-BOOKS = ("fanduel", "prizepicks", "draftkings"); ET = ZoneInfo("America/New_York")
+ET = ZoneInfo("America/New_York")
 TEAMS = dict(zip("cardinals falcons ravens bills panthers bears bengals browns cowboys broncos lions packers texans colts jaguars chiefs raiders chargers rams dolphins vikings patriots saints giants jets eagles steelers 49ers seahawks buccaneers titans commanders".split(),
                  "ARI ATL BAL BUF CAR CHI CIN CLE DAL DEN DET GB HOU IND JAX KC LV LAC LA MIA MIN NE NO NYG NYJ PHI PIT SF SEA TB TEN WAS".split()))
 F = lambda f: os.path.join(HERE, f)
@@ -121,50 +120,11 @@ class Spread:
 
 # ---------- lines ----------
 def catalogue(S):
-    c = read("football_markets.json", None)
-    if not c:
-        c = {}; S["calls"] += 1
-        for m in call("markets", sportId=14) or []:
-            for k, rx in KIND:
-                if m.get("sportId", 14) == 14 and rx.search(m.get("marketName") or ""):
-                    o = {str(x["outcomeId"]): str(x["outcomeName"]).lower() for x in m.get("outcomes") or []}; c[str(m["marketId"])] = [k, m.get("handicap"), {i: "o" if n in ("over", "yes", "1+") else "u" if n in ("under", "no") else "" for i, n in o.items()}]
-        if c: write("football_markets.json", c)
+    c = read("football_markets.json", {})
+    if c.get("v") != VERSION:
+        S["calls"] += 1; c = build(call("markets", sportId=14)) or {}
+        if c: write("football_markets.json", c); print("full-game markets are period", repr(c["period"]), "out of", c["periods"])
     return c
-
-def lines(book, cat, t, names):
-    """{(player id, stat): {line: {o: price, u: price}}} on offer from one bookmaker at time t (None = right now)"""
-    out = defaultdict(lambda: defaultdict(dict))
-    for mid, mk in ((book or {}).get("markets") or {}).items():
-        if mid not in cat or mk.get("marketActive") is False: continue
-        k, h, sides = cat[mid]
-        for oid, x in (mk.get("outcomes") or {}).items():
-            sd = sides.get(oid)
-            if not sd: continue
-            for pid, v in (x.get("players") or {}).items():
-                if pid == "0": continue
-                if isinstance(v, list): v = max((r for r in v if t is None or when(r["createdAt"]) <= t), key=lambda r: r["createdAt"], default=None)
-                if not v or v.get("active") is False or num(v.get("price"), 0) <= 1: continue
-                if v.get("playerName"): names[pid] = v["playerName"]
-                out[pid, k][0 if k == "td" else h][sd] = v["price"]
-    return out
-
-def main_line(L, pp=False):
-    """the line with both sides on offer whose prices are closest to even"""
-    two = [(abs(1/v["o"]-1/v["u"]), h, v["o"], v["u"]) for h, v in L.items() if h and "o" in v and "u" in v]
-    if pp and not two and len(L) == 1: return next(((h, PP, PP) for h in L if h), None)
-    if not two: return None
-    if pp: two.sort(key=lambda x: x[1]); return (two[len(two)//2][1], PP, PP)
-    return min(two)[1:]
-
-def gather(boards, cat, t, names):
-    B = {b: lines(boards.get(b), cat, t, names) for b in BOOKS}; out = []
-    for pid, k in set().union(*B.values()):
-        r = dict(pid=pid, k=k)
-        for b, s in (("fanduel", "f"), ("draftkings", "d"), ("prizepicks", "p")):
-            L = B[b].get((pid, k))
-            if L: r[s] = L.get(0, {}).get("o") if k == "td" else main_line(L, b == "prizepicks")
-        if any(r.get(s) for s in "fdp"): out.append(r)
-    return out
 
 def game_of(f, g):
     a, b = (TEAMS.get(str(f.get(f"participant{i}Name") or "").lower().split(" ")[-1]) for i in (1, 2)); t = when(f["startTime"])
@@ -203,10 +163,11 @@ def picks(r, proj, sp, now, w):
 def result(side, line, act): return "won" if (act > line) == (side == "o") and act != line else "push" if act == line else "lost"
 
 def main():
-    os.makedirs(F("football"), exist_ok=True); S = read("football/state.json", dict(calls=0, month="", games={}, listed=None, odds=None, names={}, history=[])); S["notes"] = []; ok = True; t0 = time.monotonic()
+    os.makedirs(F("football"), exist_ok=True); S = read("football/state.json", dict(calls=0, month="", games={}, listed=None, odds=None, names={}, history=[])); S["notes"] = []; ok = True
+    if S.get("v") != VERSION: S.update(v=VERSION, history=[])                                    # drop suggestions made from misread lines
     if S["month"] != NOW.strftime("%Y-%m"): S["month"] = NOW.strftime("%Y-%m"); S["calls"] = 0
     d, g = frame(); d = project(d); sp = Spread(d); print(len(d), "player games,", int(d.future.sum()), "coming up")
-    gone = set(g[(g.season == SEASON) & (g.kick < NOW-timedelta(hours=9))].game_id); boards = read("football/upcoming.json", {})
+    gone = set(g[(g.season == SEASON) & (g.kick < NOW-timedelta(hours=9))].game_id); boards = read("football/upcoming.json", {}); boards = boards if boards.get("v") == VERSION else {}
     try:
         if not grade.KEY: raise Stop("No ODDSPAPI_KEY yet, so there are no lines to compare with.")
         cat = catalogue(S)
@@ -227,39 +188,33 @@ def main():
                 gid, kick = game_of(f, g)
                 if gid in gone and gid.startswith(str(SEASON)) and f["fixtureId"] not in S["games"]: S["games"][f["fixtureId"]] = dict(g=gid, t=iso(kick))
         soon = g[(g.kick > NOW) & (g.kick < NOW+timedelta(hours=30))]
-        if len(soon) and S["calls"]+3 <= BUDGET and (not S["odds"] or NOW-when(S["odds"]) > timedelta(hours=11)):       # today's lines
-            boards = dict(t=iso(NOW), games={}); S["odds"] = iso(NOW)
+        if len(soon) and S["calls"]+3 <= BUDGET and (not boards or not S["odds"] or NOW-when(S["odds"]) > timedelta(hours=11)):       # today's lines
+            boards = dict(v=VERSION, t=iso(NOW), games={}); S["odds"] = iso(NOW)
             for b in BOOKS:
                 time.sleep(1.1); x = call("odds-by-tournaments", tournamentIds="31", bookmaker=b); S["calls"] += 1; x = [x] if isinstance(x, dict) else x or []; n = 0
                 for f in x:
                     bk = (f.get("bookmakerOdds") or {}).get(b)
                     if not bk or bk.get("suspended"): continue
-                    keep = dict(markets={m: v for m, v in (bk.get("markets") or {}).items() if m in cat}); lines(keep, cat, None, S["names"])
+                    keep = dict(markets={m: v for m, v in (bk.get("markets") or {}).items() if m in cat["m"]}); lines(keep, cat, None, S["names"])
                     if when(f["startTime"]) < NOW+timedelta(days=5) and keep["markets"]: boards["games"].setdefault(f["fixtureId"], dict(start=f["startTime"], books={}))["books"][b] = [list(r) for r in slim(keep, cat)]; n += 1
                 print(b, "has props for", n, "coming games")
             write("football/upcoming.json", boards)
-        for fid, x in sorted(S["games"].items(), key=lambda q: q[1]["t"], reverse=True):                                 # past lines, an hour and a quarter before kickoff
-            p = f"football/{x['g']}.json"
-            if x.get("done") or x.get("tries", 0) >= 3 or (time.monotonic()-t0)/60 > MINUTES: continue
-            time.sleep(4.7)
-            try: h = (call("historical-odds", fixtureId=fid, bookmakers=",".join(BOOKS)) or {}).get("bookmakers") or {}
-            except RuntimeError as e: x["tries"] = x.get("tries", 0)+1; print("skipped", x["g"], e); continue
-            rows = gather(h, cat, when(x["t"])-timedelta(minutes=75), S["names"]); write(p, rows); x["done"] = 1; x["n"] = len(rows); print(x["g"], len(rows), "props", {b: sum(bool(r.get(b[0])) for r in rows) for b in BOOKS})
     except (Stop, RuntimeError) as e:
         S["notes"].append("This month's free OddsPapi calls are used up." if "LIMIT_EXCEEDED" in str(e) else str(e)); ok = "INVALID" not in str(e)
     names = {k: nm(v) for k, v in S["names"].items()}
     # ---------- grade ----------
     d["nm"] = d.player_display_name.map(nm); now = d[d.season == SEASON]; rowof = {(r.game_id, r.nm): r for r in now.itertuples()}
     sn = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{SEASON}.csv", "snap.csv"), low_memory=False); played = {(a, nm(b)) for a, b, c in zip(sn.game_id, sn.player, sn.offense_snaps) if c > 0}; donegames = set(sn.game_id)
-    T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0.]); unknown = total = 0; done = []; trial = {w: [0., 0] for w in (0., .1, .2, .3, .45)}; w = .15; lastwk = None
-    weekof = dict(zip(g.game_id, g.season*100+g.week)); G = sorted((x for x in S["games"].values() if x.get("done") and x["g"] in donegames), key=lambda x: x["t"])
+    T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0.]); unknown = total = odd = 0; done = []; trial = {w: [0., 0] for w in (0., .1, .2, .3, .45)}; w = .15; lastwk = None
+    weekof = dict(zip(g.game_id, g.season*100+g.week)); have = {x["g"]: read(f"grades/nfl/{x['g']}.json", None) for x in S["games"].values()}; G = sorted((x for x in S["games"].values() if (have[x["g"]] or {}).get("v") == VERSION and x["g"] in donegames), key=lambda x: x["t"])
     for x in G:
         t = int(weekof[x["g"]])
         if t != lastwk:                                                       # each week, use the mix that has done best so far
             lastwk = t
             if trial[0.][1] >= 400: w = min(trial, key=lambda q: trial[q][0]/trial[q][1])
-        for r in read(f"football/{x['g']}.json", []):
+        for r in have[x["g"]]["rows"]:
             total += 1; n = names.get(r["pid"])
+            if not agree(r): odd += 1; continue
             if not n: unknown += 1; continue
             q = rowof.get((x["g"], n)); col = "td" if r["k"] == "td" else STATS[r["k"]][0]
             if q is None and (x["g"], n) not in played: continue               # didn't play: no bet
@@ -291,7 +246,7 @@ def main():
             v = getattr(r, "p_"+k)
             if v == v: q[k] = round(v, 3 if k == "td" else 1)
         if any(k in q for k in ("pass", "rush", "rec", "td")): at[r.game_id, r.nm] = q; P.append(q) if not (q["inj"] and q["inj"][0] == "Out") else None
-    bets = []; seen = 0; cur = SEASON*100+30
+    bets = []; seen = hidden = 0; cur = SEASON*100+30
     for x in (boards.get("games") or {}).values():
         if when(x["start"]) <= NOW: continue
         by = defaultdict(dict)
@@ -301,13 +256,14 @@ def main():
             seen += 1; n = names.get(pid); q = next((u for (gid, m), u in at.items() if m == n and abs((when(u["t"])-when(x["start"])).total_seconds()) < 2*86400), None)
             if not q or (q["inj"] and q["inj"][0] == "Out"): continue
             r = dict(pid=pid, k=k, **v)
+            if not agree(r): hidden += 1; continue
             for how, book, side, line, pr, c in picks(r, q.get(k), sp, cur, w): bets.append(dict(a=q["a"], pos=q["pos"], team=q["team"], opp=q["opp"], g=q["g"], t=q["t"], k=k, how=how, book=book, side=side, line=line, price=round(pr, 3), chance=round(c, 4), edge=round(c*pr-1, 4), proj=q.get(k), least=round(1/c, 3), inj=q["inj"], seen=boards["t"]))
     best = {}
     for b in sorted(bets, key=lambda b: (b["how"].endswith("model"), -b["edge"])):                                       # one row per player, stat and bookmaker; note when both methods agree
         q = (b["a"], b["k"], b["book"]); old = best.get(q)
         if old: old["both"] = old.get("both") or (old["side"] == b["side"] and old["how"] != b["how"])
         else: best[q] = b
-    bets = sorted(best.values(), key=lambda b: -b["edge"])
+    hidden += int(sum(b["edge"] > .2 for b in best.values())); bets = sorted((b for b in best.values() if b["edge"] <= .2), key=lambda b: -b["edge"])       # real edges are small; anything bigger is almost surely bad data
     for b in bets[:20]: b["news"] = news.check(b["a"], "NFL", 6, now=NOW)
     for b in bets:
         q = [b["g"], b["a"], b["k"], b["book"]]
@@ -321,15 +277,9 @@ def main():
     for b in ("fanduel", "prizepicks"):
         t = Tally(); [t.add(h["price"]-1 if h["r"] == "won" else -1) for h in S["history"] if h["q"][3] == b and h.get("r") in ("won", "lost")]; R[b] = t.out() if t.n else None
     write("football/state.json", S)
-    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, methods=M, mix=w, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
+    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, mix=w, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], recent=done[-40:], notes=S["notes"]))
     print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props; mix", w); [print("problem:", x) for x in S["notes"]]
     return 0 if ok else 1
-
-def slim(book, cat):
-    """main lines only, so the saved file stays small: (player id, stat, line)"""
-    for (pid, k), L in lines(book, cat, None, {}).items():
-        v = L.get(0, {}).get("o") if k == "td" else main_line(L, pp=all(abs(p-1.73) < .02 for x in L.values() for p in x.values()))
-        if v: yield pid, k, v
 
 if __name__ == "__main__": sys.exit(main())
