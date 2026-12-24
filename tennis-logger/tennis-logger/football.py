@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
-import grade, news, nfl_features as nf
+import grade, news, nfl_features as nf, nfl_plays as pl
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
 from nfl_lines import BOOKS, PP, VERSION, agree, catalogue as build, lines, slim
@@ -89,25 +89,26 @@ def frame():
     sn = {y: get(f"snap_counts/snap_counts_{y}.csv", f"sn{y}.csv", y) for y in ys}
     S = {y: nf.season(get(f"pbp/play_by_play_{y}.csv.gz", f"pbp{y}.csv.gz", y), sn[y]) for y in ys}
     out, tag = nf.status({y: get(f"weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y) for y in ys}, {y: get(f"injuries/injuries_{y}.csv", f"in{y}.csv", y) for y in ys}, sn)
-    return pd.concat([d, nf.extras(d, g, S, out, tag)], axis=1), g
+    x, book = pl.extras(d, list(ys), {y: os.path.join(CACHE, f"pbp{y}.csv.gz") for y in ys}, {y: S[y]["snap"] for y in ys}, lambda u, n, fresh=False: table(f"{NFLV}/{u}", n, fresh), CACHE)
+    return pd.concat([d, nf.extras(d, g, S, out, tag), x], axis=1), g, book
 
 def role(d, k): return (d.f_n >= 3) & {"pass": (d.position == "QB") & (d.f_pa >= 15) & (d.f_lpa >= 15), "rush": d.f_ca >= 3, "rec": d.f_tg >= 1.5, "td": (d.f_ca+d.f_tg >= 2)}[k]
 X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]]
 USE = {"pass": X_(*nf.GROUPS), "rush": X_("usage", "health"), "rec": X_("usage", "health"), "td": X_("usage", "health")}      # only the groups that helped on seasons the model hadn't seen
 TREES = {"pass": dict(max_iter=200, max_leaf_nodes=8, min_samples_leaf=60), "rush": dict(max_iter=250, max_leaf_nodes=12, min_samples_leaf=120)}
-def project(d):
+def project(d, use=USE):
     """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; three slightly different ones are averaged"""
     t = d.season*100+d.week; blocks = [(s*100, (s+1)*100) for s in range(2021, SEASON)]+[(SEASON*100+a, SEASON*100+b) for a, b in ((0, 5), (5, 9), (9, 13), (13, 17), (17, 30))]
-    for k, X in USE.items():
+    for k, X in use.items():
         ok = role(d, k); out = pd.Series(np.nan, index=d.index)
         for a, b in blocks:
             tr = ok & (t < a) & (d.future == 0); te = ok & (t >= a) & (t < b)
             if not te.any(): continue
-            P = []
+            P = []; X_ = [c for c in X if d.loc[tr, c].nunique() > 1]
             for seed in (0, 1, 2):
                 o = dict(learning_rate=.04, max_features=.4, random_state=seed, **TREES.get(k, TREES["rush"]))
-                if k == "td": P.append(HC(**o).fit(d.loc[tr, X], d.td[tr]).predict_proba(d.loc[te, X])[:, 1])
-                else: P.append(np.maximum(HR(loss="absolute_error", **o).fit(d.loc[tr, X], d[STATS[k][0]][tr]).predict(d.loc[te, X]), 1))
+                if k == "td": P.append(HC(**o).fit(d.loc[tr, X_], d.td[tr]).predict_proba(d.loc[te, X_])[:, 1])
+                else: P.append(np.maximum(HR(loss="absolute_error", **o).fit(d.loc[tr, X_], d[STATS[k][0]][tr]).predict(d.loc[te, X_]), 1))
             out[te] = np.mean(P, axis=0)
         d["p_"+k] = out
     return d
@@ -181,7 +182,12 @@ def main():
     os.makedirs(F("football"), exist_ok=True); S = read("football/state.json", dict(calls=0, month="", games={}, listed=None, odds=None, names={}, history=[])); S["notes"] = []; ok = True
     if S.get("v") != VERSION: S.update(v=VERSION, history=[])                                    # drop suggestions made from misread lines
     if S["month"] != NOW.strftime("%Y-%m"): S["month"] = NOW.strftime("%Y-%m"); S["calls"] = 0
-    d, g = frame(); d = project(d); sp = Spread(d); print(len(d), "player games,", int(d.future.sum()), "coming up")
+    d, g, habits = frame(); L = S.get("learn") or {}
+    if L.get("v") != 1 or NOW-when(L["t"]) > timedelta(days=6.5):                                # once a week, retest which play data earns its place
+        try: L = S["learn"] = dict(v=1, t=iso(NOW), tests=pl.learn(d, role, USE, TREES, STATS, SEASON)); print("play data:", {k: [g for g, x in v.items() if x["on"]] for k, v in L["tests"].items()})
+        except Exception as e: S["notes"].append("The weekly test of play data didn't finish."); print("learn:", repr(e))
+    use = {k: X+["y_"+c for n, x in (L.get("tests") or {}).get(k, {}).items() if x["on"] for c in pl.PLAYS[n]] for k, X in USE.items()}
+    d = project(d, use); sp = Spread(d); print(len(d), "player games,", int(d.future.sum()), "coming up")
     gone = set(g[(g.season == SEASON) & (g.kick < NOW-timedelta(hours=9))].game_id); boards = read("football/upcoming.json", {}); boards = boards if boards.get("v") == VERSION else {}
     try:
         if not grade.KEY: raise Stop("No ODDSPAPI_KEY yet, so there are no lines to compare with.")
@@ -292,7 +298,7 @@ def main():
     for b in ("fanduel", "prizepicks"):
         t = Tally(); [t.add(h["price"]-1 if h["r"] == "won" else -1) for h in S["history"] if h["q"][3] == b and h.get("r") in ("won", "lost")]; R[b] = t.out() if t.n else None
     write("football/state.json", S)
-    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, mix=w, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
+    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, mix=w, learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], recent=done[-40:], notes=S["notes"]))
     print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props; mix", w); [print("problem:", x) for x in S["notes"]]
     return 0 if ok else 1
