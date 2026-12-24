@@ -15,9 +15,8 @@ KEY = os.environ.get("ODDSPAPI_KEY", "").strip()
 MINUTES = float(os.environ.get("GRADE_MINUTES", "145"))     # time allowed per run
 PAUSE = float(os.environ.get("GRADE_PAUSE", "3.15"))        # the price-history service allows one call every 3 seconds
 START = date(2026, 1, 1)                                    # price history begins here
-LIST_BUDGET = 200                                           # monthly cap on calls that use the free allowance (250)
+LIST_BUDGET = 120                                           # this script's monthly share of the free allowance (250); suggest.py uses the rest
 DIR = os.path.join(HERE, "grades"); P = lambda f: os.path.join(DIR, f)
-METHODS = ("pinnacle", "blend", "model", "favorite", "underdog")
 class Stop(Exception): pass
 
 def call(path, **q):
@@ -190,7 +189,7 @@ def table(tour):
             for c in "surface best_of round".split(): r.setdefault(c, "")
             r["_main"] = "challenger" not in f and "quali" not in f; clean(r, fixed); rows.append(r)
     rows.sort(key=lambda r: (r["_d"], ROUND.get(r.get("round"), 5), num(r.get("match_num"), 0)))
-    keys = {}; T = defaultdict(list); pl = st["players"]; X = []; S = []; info = []; flat = []
+    keys = {}; st["surf"] = {}; T = defaultdict(list); pl = st["players"]; X = []; S = []; info = []; flat = []
     def key(n):
         k = norm(n)
         if k not in keys or keys[k] not in pl: keys[k] = find(st, n) or k
@@ -198,6 +197,7 @@ def table(tour):
     for r in rows:
         a, b = key(r["winner_name"]), key(r["loser_name"])
         if a == b: continue
+        st["surf"][norm(r.get("tourney_name") or "")] = st["surf"][a] = st["surf"][b] = r["surface"]
         sc = r["score"].upper(); wo = any(x in sc for x in ("W/O", "WALKOVER", "DEF")); p = None
         if not wo:
             if all(k in pl and pl[k]["n"] >= 20 for k in (a, b)):
@@ -215,7 +215,7 @@ def table(tour):
     brain = dict(sd=st["sd"], w=use["now"], fix=fix["now"], retrained=first["use"], correcting=second["use"], trained=first["trained"], errors=mistakes(k, q, q0, info),
                  score=dict(n=len(k), old=L(q0), new=L(q), oldhit=sum(q0[i] > .5 for i in k), newhit=sum(q[i] > .5 for i in k)))
     for k, v in fixed.items(): print(f"{tour}: ignored {len(v)} impossible {k} values, such as {v[:3]}")
-    return T, key, brain, dict(rows=len(rows), files=len(files)-len(bad), ignored={k: [len(v), v[:3]] for k, v in fixed.items()}), bad
+    return T, key, brain, st, dict(rows=len(rows), files=len(files)-len(bad), ignored={k: [len(v), v[:3]] for k, v in fixed.items()}), bad
 
 def played_a_set(score):
     m = re.match(r"\s*(\d+)-(\d+)", score or "")
@@ -242,7 +242,7 @@ def mistakes(k, q, q0, info):
 def settle(months):
     books, info, bad, brains = {}, {}, [], {}
     for tour in ("atp", "wta"):
-        T, key, brains[tour], n, b = table(tour); books[tour] = (T, key); info[tour] = n; bad += b
+        T, key, brains[tour], _, n, b = table(tour); books[tour] = (T, key); info[tour] = n; bad += b
     if not any(i["rows"] for i in info.values()): raise RuntimeError("The results site can't be reached, so nothing new was settled. Trying again next time.")
     for rows in months.values():
         for m in rows.values():
@@ -253,14 +253,17 @@ def settle(months):
                 ka = key(m["a"]); kb = key(m["b"])
                 for d, w, sc, p in T.get(frozenset((ka, kb)), ()):
                     gap = (day-date.fromisoformat(d)).days
-                    if -2 <= gap <= 16 and (best is None or abs(gap) < best[0]): best = (abs(gap), "a" if w == ka else "b", sc, p)
+                    if (-2 <= gap <= 2 or (0 < gap <= 16 and NOW-when(m["t"]) > timedelta(days=5))) and (best is None or abs(gap) < best[0]): best = (abs(gap), "a" if w == ka else "b", sc, p)
             for k in ("r", "sc", "m"): m.pop(k, None)
-            if best:
-                # FanDuel's rule: void before the first set ends, and on any retirement at ITF and other minor events
-                up = best[2].upper(); void = "W/O" in up or "WALKOVER" in up or (("RET" in up or "DEF" in up) and (m["l"] in ("ITF", "Other") or not played_a_set(best[2])))
-                m["r"] = "v" if void else best[1]; m["sc"] = best[2]
-                if best[3] is not None: m["m"] = round(best[3] if best[1] == "a" else 1-best[3], 4)
+            if best: verdict(m, best)
     return info, bad, brains
+
+def verdict(m, best):
+    """write a result (gap, winner, score, model chance) onto a match, by FanDuel's rules:
+    void before the first set ends, and on any retirement at ITF and other minor events"""
+    up = best[2].upper(); void = "W/O" in up or "WALKOVER" in up or (("RET" in up or "DEF" in up) and (m["l"] in ("ITF", "UTR", "Other") or not played_a_set(best[2])))
+    m["r"] = "v" if void else best[1]; m["sc"] = best[2]
+    if best[3] is not None: m["m"] = round(best[3] if best[1] == "a" else 1-best[3], 4)
 
 # ---------- totals ----------
 def market(m): return (lg(fair(*m["f"]))+lg(fair(*m["p"])))/2 if m.get("p") else lg(fair(*m["f"]))
@@ -273,6 +276,9 @@ def bets(m, mix=MIX):
         if e[i] > 0: out[k] = ("ab"[i], f[i], e[i])
     if p: pick("pinnacle", fair(*p))
     if m.get("m"):
+        if p:                                                    # the same mix, betting at Pinnacle's own price, when the edge is 1% or more
+            g = prob((lg(fair(*p)), lg(m["m"])), mix); e = (g*p[0]-1, (1-g)*p[1]-1); i = int(e[1] > e[0])
+            if e[i] >= .01: out["atpinnacle"] = ("ab"[i], p[i], e[i])
         pick("model", m["m"]); pick("blend", prob((market(m), lg(m["m"])), mix))
     if f[0] != f[1]:
         i = int(f[1] < f[0]); out["favorite"] = ("ab"[i], f[i], None); out["underdog"] = ("ab"[1-i], f[1-i], None)
@@ -335,7 +341,7 @@ def main():
         if have and "fanduel" not in have: raise Stop("This OddsPapi plan doesn't include FanDuel.")
         if not pin: ix["notes"].append("This OddsPapi plan doesn't include Pinnacle, so only the model is compared.")
         today = NOW.date(); last = ix["latest"] and when(ix["latest"])
-        if (not last or NOW-last > timedelta(hours=7)) and ix["calls"] < LIST_BUDGET:       # newest matches, three times a day
+        if (not last or NOW-last > timedelta(hours=11)) and ix["calls"] < LIST_BUDGET:       # newest matches, twice a day
             n = fixtures(ix, months, today-timedelta(days=2), today+timedelta(days=1)); ix["latest"] = iso(NOW); print(n, "new matches listed")
         nxt = date.fromisoformat(ix["next"]) if ix["next"] else today
         while nxt > START and ix["calls"] < LIST_BUDGET:                                    # work back to January 2026, nine days a call

@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Suggested tennis bets</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10151f);--ink:light-dark(#10203a,#eef2f8);--soft:light-dark(#4c5a70,#aab6c9);--line:light-dark(#c9d1dd,#36425a);--tint:light-dark(#e6edf6,#182234);--good:light-dark(#17663a,#7fd6a1);--bad:light-dark(#b3261e,#ff8e84);--court:#1f5fae;--out:#123d78;--ball:#d9f03c}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.05;margin:0}h1{font-size:clamp(32px,5vw,46px)}h2{font-size:clamp(28px,4vw,38px)}p{margin:0;max-width:68ch}
+.band{padding:clamp(24px,4vw,48px) max(16px,5vw)}.band>*{max-width:1100px;margin-inline:auto}.band>*+*{margin-top:14px}
+#top{background:var(--out);color:#fff}#top a{color:#fff}#problem{background:#fff;color:#8c1d18;padding:12px 14px;font-weight:600}
+#verdict{background:var(--ball);color:#10203a}#verdict p{font-weight:500}#verdict h2{font-size:clamp(28px,4.4vw,42px)}
+.b{border-top:1px solid var(--line);padding:18px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px}.b h3{font:700 27px/1.1 "Barlow Condensed","Arial Narrow",sans-serif;margin:0}.b .o{font:700 34px/1 "Barlow Condensed","Arial Narrow",sans-serif;text-align:right}.b small,.s{color:var(--soft);font-size:15px}.b .w{grid-column:1/-1;font-size:16px}.b .r{text-align:right}
+.warn{color:var(--bad);font-weight:600}#pin{background:var(--tint)}summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.l{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;padding:9px 0;border-top:1px solid var(--line);font-size:16px}.l>:nth-child(even){text-align:right}.l small{color:var(--soft);font-size:15px}
+.two{display:grid;gap:20px}@media(min-width:700px){.two{grid-template-columns:1fr 1fr;gap:48px}}.two b{display:block;font:700 40px/1.1 "Barlow Condensed","Arial Narrow",sans-serif}:focus-visible{outline:3px solid var(--court);outline-offset:2px}
+</style></head><body>
+<section class="band" id="top"><p><a href="./">Back to the logger</a></p><h1>Suggested bets</h1><p id="status">Loading</p><p id="problem" role="alert" hidden></p></section>
+<section class="band" id="verdict"><h2 id="vh">Checking the track record</h2><p id="vt"></p></section>
+<section class="band"><h2>At FanDuel</h2><p>Shown when FanDuel pays more than the match looks worth, going by Pinnacle’s price and our model.</p><div id="fd"></div></section>
+<section class="band" id="pin"><h2>At Pinnacle</h2><p>Shown when our model disagrees with Pinnacle by enough to beat its price by 1% or more. Pinnacle doesn’t take customers in the United States, so in the US these are for tracking only.</p><div id="pn"></div></section>
+<section class="band"><h2>How past suggestions did</h2><p>$1 on every suggestion, at the first price shown on this page.</p><div class="two" id="rec"></div><div id="hist"></div>
+<details><summary id="os">Matches with no bet</summary><div id="other"></div></details>
+<p class="s">Prices move. Check the live price before anything else, and skip the bet if it’s worse than the limit shown. These are estimates from a computer model, not betting advice. Never bet money you can’t afford to lose. If betting stops being fun, call 1-800-GAMBLER.</p></section>
+<script>{
+const $=i=>document.getElementById(i),E=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const us=d=>!d?'\u2013':d>=2?'+'+Math.round((d-1)*100):'\u2212'+Math.round(100/(d-1)),least=d=>d>=2?'+'+Math.ceil((d-1)*100):'\u2212'+Math.floor(100/(d-1)),pc=x=>Math.round(100*x)+'%',sg=(x,k=1)=>(x<0?'\u2212':'+')+Math.abs(100*x).toFixed(k)+'%',N=x=>(x||0).toLocaleString('en-US');
+const time=(s,o)=>new Date(s).toLocaleString('en-US',o),ago=s=>{const m=Math.max(0,Math.round((Date.now()-new Date(s))/6e4));return m<2?'just now':m<90?m+' minutes ago':m<2880?Math.round(m/60)+' hours ago':Math.round(m/1440)+' days ago'};
+let S=null,G=null;const M=k=>((G&&G.methods||{})[k]||{}).All,proven=k=>{const s=M(k);return!!s&&s.n>=300&&s.lo>0&&s.clv>0},say=k=>{const s=M(k);return!s?'no graded bets yet':`${sg(s.roi)} over ${N(s.n)} graded bets, plausible range ${sg(s.lo,0)} to ${sg(s.hi,0)}`};
+const why=b=>b.why=='pinnacle'?`FanDuel pays more than Pinnacle’s fair price.${b.both?' Our model agrees.':b.m==null?' We have no model estimate for this match.':''}`:b.why=='blend'?'The price is good once our model is mixed with both bookmakers’ prices. Pinnacle’s price alone doesn’t support it.':'Our model rates this player higher than Pinnacle does.';
+function card(b){const o=b[b.side=='a'?'b':'a'],m=b.m==null?null:b.side=='a'?b.m:1-b.m,ok=proven(b.why);
+ return`<div class="b"><h3>${E(b[b.side])}</h3><span class="o">${us(b.price)}</span><small>to beat ${E(o)}<br>${E(b.e)}${b.s?', '+E(b.s.toLowerCase()):''}<br>${time(b.start,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small><small class="r">price seen<br>${ago(b.t)}</small>
+ <p class="w"><b>${ok?'Bet':'Paper bet'} only at ${least(b.least)} or better.</b> Estimated chance ${pc(b.chance)}${m==null?'':`, our model alone says ${pc(m)}`}. Edge ${sg(b.edge)}. ${why(b)}</p>${b.edge>.1?'<p class="w warn">That edge is suspiciously big. Look for injury news or an old price first.</p>':''}</div>`}
+function draw(){const now=Date.now(),B=(S.bets||[]).filter(b=>new Date(b.start)>now),of=k=>B.filter(b=>b.book==k).sort((a,b)=>a.start<b.start?-1:a.start>b.start?1:b.edge-a.edge);
+ $('status').textContent=S.updated?`Checked ${ago(S.updated)}. ${N(S.checked)} upcoming match${S.checked==1?'':'es'} looked at.`:'Waiting for the first run.';
+ const P=[...(S.notes||[]),...(S.updated&&now-new Date(S.updated)>12*36e5?['This page hasn’t updated in over 12 hours.']:[])];$('problem').hidden=!P.length;$('problem').textContent=P.join(' ');
+ const K=[['pinnacle','FanDuel paying more than Pinnacle’s fair price'],['blend','FanDuel price plus model'],['atpinnacle','Pinnacle price plus model']],ok=K.filter(([k])=>proven(k));
+ $('vh').textContent=ok.length?'Some of these have a winning record':'Paper bets only for now';
+ $('vt').innerHTML=(ok.length?`Ahead so far, though past results can still fade: ${ok.map(x=>x[1]).join('; ')}. `:'No method here has passed the test yet, so track these without real money. To pass, a method needs 300 graded bets, a return clearly above zero, and prices that beat Pinnacle’s closing price. ')+'<br>'+K.map(([k,t])=>`${t}: ${say(k)}.`).join('<br>');
+ for(const[i,k,t]of[['fd','fanduel','FanDuel'],['pn','pinnacle','Pinnacle']]){const L=of(k);$(i).innerHTML=L.length?L.map(card).join(''):`<div class="b"><h3>No bets right now</h3><span></span><p class="w">${S.checked?`None of the ${N(S.checked)} matches checked had a good enough price at ${t}. That’s normal: most prices are fair.`:'No matches with odds in the next day or so.'}</p></div>`}
+ $('rec').innerHTML=[['fanduel','FanDuel'],['pinnacle','Pinnacle']].map(([k,t])=>{const r=(S.record||{})[k];return`<div>${t}<b>${r?sg(r.roi):'\u2013'}</b><span class="s">${r?`${N(r.n)} settled, ${N(r.w)} won. ${r.n<300?'Too few to judge.':`Plausible range ${sg(r.lo,0)} to ${sg(r.hi,0)}.`}`:'Nothing settled yet.'}</span></div>`}).join('');
+ const H=(S.history||[]).filter(h=>/^[abv]$/.test(h.r||'')).sort((a,b)=>a.start<b.start?1:-1).slice(0,20);
+ $('hist').innerHTML=H.map(h=>`<div class="l"><span>${E(h[h.side])} ${us(h.price)}</span><span>${h.r=='v'?'refunded':h.r==h.side?`<b style="color:var(--good)">+$${(h.price-1).toFixed(2)}</b>`:'<b style="color:var(--bad)">\u2212$1.00</b>'}</span><small>${time(h.start,{month:'short',day:'numeric'})}, against ${E(h[h.side=='a'?'b':'a'])}</small><small>${h.book=='fanduel'?'FanDuel':'Pinnacle'}</small></div>`).join('');
+ const O=(S.other||[]).filter(b=>new Date(b.start)>now);$('os').textContent=`Matches with no bet (${O.length})`;$('other').innerHTML=O.map(m=>`<div class="l"><span>${E(m.a)} v ${E(m.b)}</span><span>${m.f?us(m.f[0])+' / '+us(m.f[1]):'no FanDuel price'}</span><small>${E(m.e)}, ${time(m.start,{weekday:'short',hour:'numeric',minute:'2-digit'})}</small><small>${m.m==null?'':'model '+pc(m.m)+' / '+pc(1-m.m)}</small></div>`).join('')}
+const J=f=>fetch(f+'?'+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+const load=()=>Promise.all([J('suggest.json'),J('summary.json')]).then(([s,g])=>{if(g)G=g;S=s||S||{};draw()});load();setInterval(load,6e5);
+}</script></body></html>
