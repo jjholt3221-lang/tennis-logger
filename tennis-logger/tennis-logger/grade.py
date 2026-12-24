@@ -341,7 +341,7 @@ def main():
         if have and "fanduel" not in have: raise Stop("This OddsPapi plan doesn't include FanDuel.")
         if not pin: ix["notes"].append("This OddsPapi plan doesn't include Pinnacle, so only the model is compared.")
         today = NOW.date(); last = ix["latest"] and when(ix["latest"])
-        if (not last or NOW-last > timedelta(hours=11)) and ix["calls"] < LIST_BUDGET:       # newest matches, twice a day
+        if (not last or NOW-last > timedelta(hours=20)) and ix["calls"] < LIST_BUDGET:       # newest matches, once a day
             n = fixtures(ix, months, today-timedelta(days=2), today+timedelta(days=1)); ix["latest"] = iso(NOW); print(n, "new matches listed")
         nxt = date.fromisoformat(ix["next"]) if ix["next"] else today
         while nxt > START and ix["calls"] < LIST_BUDGET:                                    # work back to January 2026, nine days a call

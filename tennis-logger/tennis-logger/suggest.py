@@ -7,11 +7,11 @@ Pinnacle: its price beats the mix of its own fair price and our model by 1% or m
 import json, os, sys, time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-import grade
+import grade, news
 from bot import HERE, MIX, NOW, chance, fair, iso, learned, lg, norm, num, surf, when
 from grade import Stop, call, level, name, prob, quit_, table, verdict
 
-BUDGET = 155                      # this script's monthly share of OddsPapi's 250 free calls: one listing and up to four price calls a day
+BUDGET = 145                      # this script's monthly share of OddsPapi's 250 free calls: one listing and up to four price calls a day
 HOURS = 30
 TOURS = ("ATP", "WTA", "Challenger", "WTA 125", "Other")
 ALIAS = {"french open": "Clay", "wimbledon": "Grass", "us open": "Hard", "australian open": "Hard", "monte carlo": "Clay", "queen": "Grass", "london": "Grass", "halle": "Grass", "rome": "Clay", "madrid": "Clay", "billie jean": "Hard"}
@@ -133,6 +133,11 @@ def main():
             S["bets"].append(dict(base, **j))
             if not any(h["k"] == k and h["book"] == j["book"] and abs((when(h["start"])-when(m["start"])).total_seconds()) < 4*86400 for h in S["history"]):
                 S["history"].append(dict(k=k, a=m["a"], b=m["b"], l=m["l"], e=m["e"], start=m["start"], t=m["t"], **{x: j[x] for x in ("book", "why", "side", "price", "edge")}))
+    look = {}
+    for b in S["bets"]:                                                             # recent injury and withdrawal headlines for both players
+        for n in (b["a"], b["b"]):
+            if n not in look: look[n] = news.check(n, "tennis", now=NOW)
+        b["news"] = [[n]+h for n in (b["a"], b["b"]) for h in look[n] or []][:4]; b["newsok"] = look[b["a"]] is not None and look[b["b"]] is not None
     for h in S["history"]:                                                          # settle earlier suggestions; the first price suggested is the one graded
         if h.get("r"): continue
         day = when(h["start"]).date(); hit = None
