@@ -14,6 +14,15 @@ Checks FanDuel and Pinnacle odds for upcoming men's matches every 3 hours, logs 
 
 After that it runs by itself.
 
+## The grader
+
+`grade.py` grades every finished tennis match FanDuel priced, back to January 2026: ATP, WTA, Challenger and ITF. It needs a second free key, from https://oddspapi.io, saved as a secret named `ODDSPAPI_KEY`.
+
+- Prices are taken 2 hours before the start and at the start. The model uses only earlier results, with weights fitted on 2004 to 2025.
+- Retirements: void before the first set ends. After it, bets on the winner count and bets on the retired player are refunded. ITF retirements are void. This follows FanDuel's 2023 Massachusetts rules.
+- No results file covers ITF. Those winners are taken from the final live price, and only once that method has matched at least 98.5% of 200 or more known results.
+- The price-history service allows one call every 3 seconds, so the first pass through 2026 takes a day or more.
+
 ## Good to know
 
 - The page and repository are public. They hold no name, key or real bets.
@@ -24,6 +33,6 @@ After that it runs by itself.
 
 ## Files
 
-`bot.py` does the work, `state.json` holds the player ratings, `log.json` is the log, `index.html` is the page.
+`bot.py` logs upcoming odds, `grade.py` grades finished matches, `base_atp.json` and `base_wta.json` hold ratings at the end of 2025, `grades` holds the graded matches, `state.json` holds the player ratings, `log.json` is the log, `index.html` is the page.
 
-Match data: Jeff Sackmann / Tennis Abstract, CC BY-NC-SA 4.0. Results: TennisMyLife, personal and non-commercial use. Odds: The Odds API.
+Match data: Jeff Sackmann / Tennis Abstract, CC BY-NC-SA 4.0. Results: TennisMyLife, personal and non-commercial use. Odds: The Odds API and OddsPapi.

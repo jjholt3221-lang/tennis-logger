@@ -12,6 +12,10 @@ concurrency:
 jobs:
   log:
     runs-on: ubuntu-latest
+    timeout-minutes: 170
+    defaults:
+      run:
+        working-directory: tennis-logger/tennis-logger
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -22,17 +26,22 @@ jobs:
         continue-on-error: true      # still save and show the problem on the page
         env:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+      - id: grade
+        run: python3 -u grade.py
+        continue-on-error: true
+        env:
+          ODDSPAPI_KEY: ${{ secrets.ODDSPAPI_KEY }}
       - run: |
           git config user.name "tennis-logger"
           git config user.email "tennis-logger@users.noreply.github.com"
-          git add log.json state.json
+          git add log.json state.json grades summary.json
           git diff --cached --quiet || git commit -m "Update log"
-          git push
-          mkdir site && cp index.html log.json site/
+          git pull --rebase --autostash && git push
+          mkdir site && cp index.html log.json summary.json site/
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: tennis-logger/tennis-logger/site
       - id: pages
         uses: actions/deploy-pages@v5
-      - if: steps.bot.outcome == 'failure'
-        run: echo "The logger hit a problem. See the 'python3 bot.py' step." && exit 1
+      - if: steps.bot.outcome == 'failure' || steps.grade.outcome == 'failure'
+        run: echo "The logger hit a problem. Open the bot.py and grade.py steps above." && exit 1
