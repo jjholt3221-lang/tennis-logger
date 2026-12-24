@@ -108,6 +108,24 @@ def price(fid, m, pin):
     if not (m["f"] or m["fc"]): m["s"] = 2                           # FanDuel had no pre-match price
 
 # ---------- results and model ----------
+LIMITS = dict(age=(12, 60), ht=(140, 225), rank=(1, 9999), rank_points=(0, 20000))
+def clean(r, fixed):
+    """blank out impossible values in a results row, so one typo can't spoil the ratings"""
+    for who in ("winner", "loser"):
+        for c, (lo, hi) in LIMITS.items():
+            k = f"{who}_{c}"; v = num(r.get(k))
+            if v is None or not lo <= v <= hi:
+                if v is not None and v == v and v != 0: fixed[c].append(f"{r[who+'_name']} {r[k]}")
+                r[k] = ""
+    for who in "wl":
+        v = [num(r.get(f"{who}_{c}")) for c in ("svpt", "1stWon", "2ndWon")]
+        if None in v or not (0 <= v[1] and 0 <= v[2] and v[1]+v[2] <= v[0] <= 500):
+            if None not in v: fixed["serve"].append(f"{r['winner_name']} {r['_d']}")
+            r["w_svpt"] = r["l_svpt"] = ""
+
+def rows_of(text):
+    head = text.split("\n", 1)[0]; return list(csv.DictReader(io.StringIO(text), delimiter=max(",\t;", key=head.count)))
+
 def table(tour):
     """replay results in order; {pair of players: [(day, winner, score, model chance of winner)]}"""
     with open(os.path.join(HERE, f"base_{tour}.json"), encoding="utf-8") as h: st = json.load(h)
@@ -115,9 +133,9 @@ def table(tour):
     for y in range(START.year, NOW.year+1):
         files += [f"{y}.csv", f"{y}_challenger.csv", f"atp_quali/{y}_atp_quali.csv"] if tour == "atp" else [f"{y}_wta.csv"]
     files += ["ongoing_tourneys.csv", "challenger_ongoing_tourneys.csv"] if tour == "atp" else ["wta_ongoing_tourneys.csv"]
-    rows, seen, bad = [], set(), []
+    rows, seen, bad = [], set(), []; fixed = defaultdict(list)
     for f in files:
-        try: got = list(csv.DictReader(io.StringIO(get(f"{RES}/{f}")[0])))
+        try: got = rows_of(get(f"{RES}/{f}")[0])
         except RuntimeError as e: bad.append(str(e)); continue
         for r in got:
             d = str(r.get("tourney_date") or "").split(".")[0]
@@ -125,8 +143,8 @@ def table(tour):
             r["_d"] = f"{d[:4]}-{d[4:6]}-{d[6:]}"; k = (r.get("tourney_id"), norm(r["winner_name"]), norm(r["loser_name"]), r.get("round"))
             if r["_d"] <= st["cutoff"] or k in seen: continue
             seen.add(k)
-            for c in "winner_rank winner_rank_points winner_age loser_rank loser_rank_points loser_age surface".split(): r.setdefault(c, "")
-            rows.append(r)
+            for c in "surface best_of round".split(): r.setdefault(c, "")
+            clean(r, fixed); rows.append(r)
     rows.sort(key=lambda r: (r["_d"], ROUND.get(r.get("round"), 5), num(r.get("match_num"), 0)))
     keys = {}; T = defaultdict(list); pl = st["players"]
     def key(n):
@@ -134,12 +152,15 @@ def table(tour):
         if k not in keys or keys[k] not in pl: keys[k] = find(st, n) or k
         return keys[k]
     for r in rows:
-        a, b = key(r["winner_name"]), key(r["loser_name"]); sc = r["score"].upper(); wo = any(x in sc for x in ("W/O", "WALKOVER", "DEF")); p = None
+        a, b = key(r["winner_name"]), key(r["loser_name"])
+        if a == b: continue
+        sc = r["score"].upper(); wo = any(x in sc for x in ("W/O", "WALKOVER", "DEF")); p = None
         if not wo:
             if all(k in pl and pl[k]["n"] >= 20 for k in (a, b)): p = chance(st, a, b, surf(r["surface"]), str(r.get("best_of")).split(".")[0] == "5")
             learn(st, dict(r, winner_name=pl[a]["name"] if a in pl else r["winner_name"], loser_name=pl[b]["name"] if b in pl else r["loser_name"]))
         T[frozenset((a, b))].append((r["_d"], a, r["score"], p))
-    return T, key, len(rows), bad
+    for k, v in fixed.items(): print(f"{tour}: ignored {len(v)} impossible {k} values, such as {v[:3]}")
+    return T, key, dict(rows=len(rows), files=len(files)-len(bad), ignored={k: [len(v), v[:3]] for k, v in fixed.items()}), bad
 
 def played_a_set(score):
     m = re.match(r"\s*(\d+)-(\d+)", score or "")
@@ -258,7 +279,10 @@ def main():
         elif KEY: ok = False                                                               # a missing key is shown on the page, not reported as a crash
         ix["notes"].append(str(e) if isinstance(e, (Stop, RuntimeError)) else f"Grader: unexpected {type(e).__name__}: {e}".replace(KEY or "\0", "KEY"))
     try: info, bad = settle(months); [print("note:", b) for b in bad]
-    except Exception as e: ok = False; info = {}; ix["notes"].append(f"Results: unexpected {type(e).__name__}")
+    except Exception as e:
+        ok = False; info = {}; tb = e.__traceback__
+        while tb.tb_next: tb = tb.tb_next
+        ix["notes"].append(f"Results: unexpected {type(e).__name__} at {os.path.basename(tb.tb_frame.f_code.co_filename)} line {tb.tb_lineno}")
     for k, v in months.items():
         if json.dumps(v) != before.get(k): save(k+".json", v)
     save("index.json", ix); s = summary(months, ix, info)
