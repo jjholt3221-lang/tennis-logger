@@ -31,7 +31,8 @@ Man and zone coverage, play calling, separation and rushing-skill stats; tennis 
 ## Ideas not yet tested
 - 17% of football lines still have no player name; most are touchdown lines on fringe players and defenders. Rerun `dev/match_names.py --save` now and then.
 - 3,600 of 12,500 FanDuel-priced tennis matches (Jan-Dec) have no official result. Many are grand slam and WTA qualifying, which the results site lacks. A free, allowed source of qualifying results could add a lot of graded matches; first check how many of the missing ones it covers.
-- The weights on DraftKings and PrizePicks gaps (`fit.b.fd`) differ a lot between two computers given the same data (0.19 and 0.03 on GitHub, 0.08 and 0.12 here). Find out why, and test a steadier fit.
+- Read bookmaker gaps off a smooth curve (median plus a slope from the middle 30% of results) rather than raw past results. Tested 2026-12-26: 90% of picks stay the same after a 3% wobble, but the chances improved by only 1.7 times the margin of error, in 8 of 14 weeks. Try again with a full season.
+- Why GitHub's projections differ from a scratch copy's by about 3%. Perhaps its saved copy of older seasons is out of date.
 - Football yardage bets by stat, line size and gap between books, once more games are graded.
 - Whether the closing price beats the price taken, for football.
 
@@ -41,7 +42,7 @@ Man and zone coverage, play calling, separation and rushing-skill stats; tennis 
 - Watch for missing groups. Without the injured players, the record covered only players who stayed healthy, and it looked much better than it was.
 
 ## Reading the football record
-The replayed record (`methods`) is rebuilt on every run. Most edges sit close to the 1% cutoff, so tiny differences between computers move many bets in or out: the same data gave 109 bets on GitHub and 133 here. Judge a change by "said v happened" and "typical miss", not by a jump in this record. The suggestions really shown (`record`, `history`) are never recalculated.
+The replayed record (`methods`) is rebuilt on every run. Most edges sit close to the 1% cutoff, so small wobbles in the projections (about 3% between computers) move bets in or out. About two thirds of picks survive one. Judge a change by "said v happened" and "typical miss", not by a jump in this record. The suggestions really shown (`record`, `history`) are never recalculated.
 
 ## Testing
 `python3 dev/replay.py` replays the football season without using odds calls. For tennis, `grade.summary()` can be rerun on the saved `grades/2026-*.json`.
@@ -50,3 +51,4 @@ The replayed record (`methods`) is rebuilt on every run. Most edges sit close to
 - 2026-12-25: honest football chances, touchdown losses counted, official tennis results only.
 - 2026-12-26 (morning): FIXED name differences that left out or misgraded 8 regular players (Cam Ward, Cam Skattebo, Chig Okonkwo, Jacory Croskey-Merritt, Reggie Virgil, Ben Yurosek, Bam Knight, Jam Miller), plus snap counts for Kenny Gainwell, Gabe Davis and others. Bam Knight's and Travis Hunter's real yards were being counted as zero.
 - 2026-12-26 (morning): ADDED names for 40 nameless players (757 lines), mostly injured starters. Check on 342 known players: 227 found, 1 wrong. Effect: the replayed yardage record on GitHub fell from 109 bets at +15% to 90 bets at -1% (48 bets at -9% in the scratch replay), so the earlier profit was luck and missing players, not an edge. Typical miss is about the same as the bookmakers'.
+- 2026-12-26 (afternoon, asked for by the owner): FIXED unsteady picks. Each bookmaker's line was read off a slightly different set of past results, which made up price gaps. All of them now share one set per player line. With a 3% wobble, picks in common rose from 22% to 67%. The chances improved by 2.5 +/- 1.0 (log score, margin counted by game), in 12 of 14 weeks. Two smoother versions were steadier but didn't pass the adoption rule. The replayed record rose to 75 bets at +19%, range -2% to +40%: too few to call, and it has swung both ways today, so don't present it as an edge.

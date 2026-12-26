@@ -128,9 +128,9 @@ class Spread:
         return s.memo[key]
     def over(s, k, proj, line, now):
         r = s.ratios(k, proj, now); return (np.sum(r*proj > line)+1)/(len(r)+2)
-    def implied(s, k, line, p, now):
-        """the projection a bookmaker's line and prices amount to"""
-        r = s.ratios(k, line*1.03, now); return line/max(np.quantile(r, min(max(1-p, .02), .98)), .05)
+    def implied(s, k, line, p, now, size=None):
+        """the projection a bookmaker's line and prices amount to. To compare bookmakers, give them all the same size, so they're read off the same past results"""
+        r = s.ratios(k, (size or line)*1.03, now); return line/max(np.quantile(r, min(max(1-p, .02), .98)), .05)
 
 # ---------- lines ----------
 def catalogue(S):

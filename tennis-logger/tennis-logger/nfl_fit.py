@@ -20,7 +20,9 @@ def fit(Z, off, y, pull):
 
 class Chances:
     def __init__(s, sp): s.sp = sp; s.rows = {k: [] for k in PULL}; s.b = {}; s.miss = {}; s.w = {}; s.gain = []; s.said = []; s.pp = []
-    def implied(s, r, now): return {q: s.sp.implied(r["k"], r[q][0], fair(r[q][1], r[q][2]), now) for q in "fdp" if r.get(q)}
+    def implied(s, r, now, shared=True):
+        v = [math.log(r[q][0]) for q in "fdp" if r.get(q)]; size = math.exp(sum(v)/len(v)) if v and shared else None      # one yardstick per player line: separate ones made up gaps between bookmakers
+        return {q: s.sp.implied(r["k"], r[q][0], fair(r[q][1], r[q][2]), now, size) for q in "fdp" if r.get(q)}
     def parts(s, r, proj, now):
         """{what: (starting point, features)} for one player line"""
         out = {}
@@ -35,7 +37,7 @@ class Chances:
         return out
     def chance(s, what, part): return sg(part[0]+sum(a*b for a, b in zip(part[1], s.b[what]))) if what in s.b else None
     def middle(s, r, now):
-        im = [math.log(v) for q, v in s.implied(r, now).items() if q in "fd"]; return sum(im)/len(im) if im else None
+        im = [math.log(v) for q, v in s.implied(r, now, False).items() if q in "fd"]; return sum(im)/len(im) if im else None
     def best(s, r, proj, now):
         """best guess: the sportsbooks' number, moved toward ours only as far as has helped for this stat"""
         if r["k"] == "td": p = s.parts(r, proj, now).get("td"); return p and s.chance("td", p)
