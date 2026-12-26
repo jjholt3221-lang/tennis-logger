@@ -301,16 +301,17 @@ def summary(months, ix, info, brains):
         if m.get("s"): c["priced"] += 1; c["bigpriced"] += big
         if m.get("s") == 2: c["nofanduel"] += 1
         if m.get("s") == 1 and m.get("r") in ("a", "b") and m.get("i") and not quit_(m): hit[1] += 1; hit[0] += m["i"] == m["r"]
-    trust = hit[1] >= 200 and hit[0]/hit[1] >= .985              # use live-price winners only once they have proved accurate
-    won = lambda m: m.get("r") or (m.get("i") if trust else None)
+    won = lambda m: m.get("r")                                   # official results only. The last live price names the winner far more often when the favorite wins, so counting those hid upsets
     seen = sorted((m for m in ms if m.get("s") == 1 and m.get("f") and m.get("m") and won(m) in ("a", "b")), key=lambda m: m["t"])
     mixes, brains["mix"] = monthly([(m["t"][:7], (market(m), lg(m["m"])), int(won(m) == "a"), True) for m in seen], MIX, 200)
+    duo = [(prob((market(m), lg(m["m"])), mixes.get(m["t"][:7], MIX)), fair(*m["p"]), won(m) == "a") for m in seen if m.get("p")]; LL = lambda i: -sum(math.log(x[i] if x[2] else 1-x[i]) for x in duo)/len(duo)
+    brains["mix"].update(n=len(duo), ours=round(LL(0), 5) if duo else None, pin=round(LL(1), 5) if duo else None, earns=len(duo) >= 500 and LL(0) < LL(1))      # suggest.py uses our model only while it improves on Pinnacle's price
     for m in ms:
         if m.get("s") != 1: continue
-        r = m.get("r") or (m.get("i") if trust else None)
+        r = m.get("r")
         if r == "v": c["void"] += 1; continue
         if r not in ("a", "b"): c["noresult"] += 1; continue
-        c["graded"] += 1; c["live"] += not m.get("r"); q = fair(*m["pc"]) if m.get("pc") else None; B = bets(m, mixes.get(m["t"][:7], MIX))
+        c["graded"] += 1; q = fair(*m["pc"]) if m.get("pc") else None; B = bets(m, mixes.get(m["t"][:7], MIX))
         for who, v in (("fanduel", fair(*m["f"]) if m.get("f") else None), ("pinnacle", fair(*m["p"]) if m.get("p") else None), ("model", m.get("m"))):
             if v is not None and m.get("f") and m.get("p") and m.get("m") and v != .5: acc[who][1] += 1; acc[who][0] += (v > .5) == (r == "a")
         for k, (side, pr, e) in B.items():
@@ -385,12 +386,12 @@ def main():
         if not os.path.exists(P("probe.json")):
             try: probe(months)
             except Exception as e: print("PrizePicks tennis check failed:", type(e).__name__, e)
-        order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0])
+        order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0, 0])
         for rows in months.values():
             for m in rows.values():
                 if m["l"] == "Other" and m["e"].upper().startswith("UTR"): m["l"] = "UTR"
-                if m.get("s") in (1, 2): tried[m["l"]][0] += 1; tried[m["l"]][1] += m["s"] == 1
-        rare = lambda l: tried[l][0] >= 150 and tried[l][1] < .05*tried[l][0]                # FanDuel hardly ever prices this tour: skip it
+                if m.get("s") in (1, 2): tried[m["l"]][0] += 1; tried[m["l"]][1] += m["s"] == 1; tried[m["l"]][2] += bool(m.get("r"))
+        rare = lambda l: tried[l][0] >= 150 and tried[l][1] < .05*tried[l][0] or tried[l][1] >= 300 and tried[l][2] < .05*tried[l][1]                # FanDuel hardly ever prices this tour, or its official results never turn up: skip it
         todo = [(fid, m) for rows in months.values() for fid, m in rows.items() if not m.get("s") and m.get("x", 0) < 3]
         todo.sort(key=lambda x: x[1]["t"], reverse=True); todo.sort(key=lambda x: order.get(x[1]["l"], 4)); done = fails = 0; t = 0
         for fid, m in todo:

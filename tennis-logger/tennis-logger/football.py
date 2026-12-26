@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
 import grade, news, nfl_features as nf, nfl_plays as pl
+from nfl_fit import EDGE, Chances
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
 from nfl_lines import BOOKS, PP, VERSION, agree, catalogue as build, lines, slim
@@ -145,38 +146,21 @@ def game_of(f, g):
     return (q.game_id.iloc[0], q.kick.iloc[0]) if len(q) else (None, None)
 
 # ---------- deciding ----------
-lg = lambda p: math.log(min(max(p, .001), .999)/(1-min(max(p, .001), .999))); sg = lambda z: 1/(1+math.exp(-z))
-def views(r, proj, sp, now, w):
-    """chance of over at each bookmaker's line, from the books alone and with our projection mixed in (weight w)"""
-    if r["k"] == "td":
-        y = [1/r[s] for s in "fd" if r.get(s)]; mk = sg(lg(sum(y)/len(y))-.22) if y else None         # yes-only prices: take off a typical bookmaker's cut
-        if mk and proj and not .5 <= proj/mk <= 2: proj = None                                          # that far apart, the books know something we don't
-        return dict(mk=mk, mix=sg((1-w)*lg(mk)+w*lg(proj)) if mk and proj else None, own=proj)
-    imp = {s: sp.implied(r["k"], r[s][0], fair(r[s][1], r[s][2]), now) for s in "fd" if r.get(s)}; out = dict(imp=imp)
-    if imp:
-        m = math.exp(sum(map(math.log, imp.values()))/len(imp)); out["mk"] = m
-        if proj and not .6 <= proj/m <= 1.65: proj = None                                                # usually news, such as a starter being out: trust the books
-        out["mix"] = math.exp((1-w)*math.log(m)+w*math.log(proj)) if proj else None
-    out["own"] = proj; return out
-
-def picks(r, proj, sp, now, w):
+def picks(r, proj, ch, now):
     """what each method would bet: (method, book, side, line, price, chance)"""
-    v = views(r, proj, sp, now, w); out = []
-    if r["k"] == "td":
-        for name, q in (("fd_model", v["mix"]),):
-            if r.get("f") and q and q*r["f"] > 1: out.append((name, "fanduel", "o", 0, r["f"], q))
-        return out
-    def two(name, book, line, m, need=None):
-        q = sp.over(r["k"], m, line[0], now); s, c, pr = ("o", q, line[1]) if q*line[1] >= (1-q)*line[2] else ("u", 1-q, line[2])
-        if c*pr > 1 and (need is None or c >= need): out.append((name, book, s, line[0], pr, c))
-    if r.get("f"):
-        if "d" in v.get("imp", {}): two("fd_books", "fanduel", r["f"], v["imp"]["d"])
-        if v.get("mix"): two("fd_model", "fanduel", r["f"], v["mix"])
-    if r.get("p"):
-        if v.get("mk"): two("pp_books", "prizepicks", r["p"], v["mk"], 1/PP)
-        if v.get("mix"): two("pp_model", "prizepicks", r["p"], v["mix"], 1/PP)
+    P = ch.parts(r, proj, now); out = []; td = r["k"] == "td"
+    for name, k in ((("fd_td", "td"),) if td else (("fd_books", "fd"), ("fd_model", "own"))):
+        q = ch.chance(k, P[k]) if k in P else None
+        if q is None: continue
+        if td: s, c, pr, line = "o", q, r["f"], 0
+        else: line, a, b = r["f"]; s, c, pr = ("o", q, a) if q*a >= (1-q)*b else ("u", 1-q, b)
+        if c*pr-1 >= EDGE: out.append((name, "fanduel", s, line, pr, c))
+    q = ch.chance("pp", P["pp"]) if "pp" in P else None
+    if q is not None and max(q, 1-q) >= 1/PP: out.append(("pp_books", "prizepicks", "o" if q > .5 else "u", r["p"][0], r["p"][1], max(q, 1-q)))
     return out
-def result(side, line, act): return "won" if (act > line) == (side == "o") and act != line else "push" if act == line else "lost"
+def result(side, line, act):
+    line = line or .5                                                       # touchdown bets have no line: scoring wins, not scoring loses
+    return "won" if (act > line) == (side == "o") and act != line else "push" if act == line else "lost"
 
 def main():
     os.makedirs(F("football"), exist_ok=True); S = read("football/state.json", dict(calls=0, month="", games={}, listed=None, odds=None, names={}, history=[])); S["notes"] = []; ok = True
@@ -226,13 +210,11 @@ def main():
     # ---------- grade ----------
     d["nm"] = d.player_display_name.map(nm); now = d[d.season == SEASON]; rowof = {(r.game_id, r.nm): r for r in now.itertuples()}
     sn = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{SEASON}.csv", f"sn{SEASON}.csv"), low_memory=False); played = {(a, nm(b)) for a, b, c in zip(sn.game_id, sn.player, sn.offense_snaps) if c > 0}; donegames = set(sn.game_id)
-    T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0.]); unknown = total = odd = 0; done = []; trial = {w: [0., 0] for w in (0., .1, .2, .3, .45)}; w = .15; lastwk = None
+    T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0., 0.]); unknown = total = odd = 0; done = []; ch = Chances(sp); lastwk = None
     weekof = dict(zip(g.game_id, g.season*100+g.week)); have = {x["g"]: read(f"grades/nfl/{x['g']}.json", None) for x in S["games"].values()}; G = sorted((x for x in S["games"].values() if (have[x["g"]] or {}).get("v") == VERSION and x["g"] in donegames), key=lambda x: x["t"])
     for x in G:
         t = int(weekof[x["g"]])
-        if t != lastwk:                                                       # each week, use the mix that has done best so far
-            lastwk = t
-            if trial[0.][1] >= 400: w = min(trial, key=lambda q: trial[q][0]/trial[q][1])
+        if t != lastwk: lastwk = t; ch.week()                                   # each week, relearn from every earlier week
         for r in have[x["g"]]["rows"]:
             total += 1; n = names.get(r["pid"])
             if not agree(r): odd += 1; continue
@@ -240,20 +222,17 @@ def main():
             q = rowof.get((x["g"], n)); col = "td" if r["k"] == "td" else STATS[r["k"]][0]
             if q is None and (x["g"], n) not in played: continue               # didn't play: no bet
             act = getattr(q, col) if q is not None else 0; proj = getattr(q, "p_"+r["k"]) if q is not None else None; proj = None if proj is None or proj != proj else proj
-            if r["k"] == "td":
-                if proj and r.get("f"): m = views(r, proj, sp, t, 0)["mk"]; e = acc["td"]; e[0] += 1; e[1] += (m-act)**2; e[2] += (proj-act)**2
-            else:
-                v = views(r, proj, sp, t, 0)
-                if proj and v.get("mk") and r.get("f"):
-                    e = acc[r["k"]]; e[0] += 1; e[1] += abs(r["f"][0]-act); e[2] += abs(proj-act)
-                    if act != r["f"][0]:
-                        for u in trial: c = sp.over(r["k"], math.exp((1-u)*math.log(v["mk"])+u*math.log(proj)), r["f"][0], t); trial[u][0] -= math.log(c if act > r["f"][0] else 1-c); trial[u][1] += 1
-            for how, book, side, line, pr, c in picks(r, proj, sp, t, w):
+            if proj and r.get("f"):
+                g_ = ch.best(r, proj, t)
+                if g_ is not None:
+                    e = acc[r["k"]]; e[0] += 1; miss = (lambda v: (v-act)**2) if r["k"] == "td" else (lambda v: abs(v-act)); e[1] += miss(1/r["f"] if r["k"] == "td" else r["f"][0]); e[2] += miss(proj); e[3] += miss(g_)
+            B = picks(r, proj, ch, t); ch.grade(r, proj, act, t)
+            for how, book, side, line, pr, c in B:
                 res = result(side, line, act)
                 if res == "push": continue
                 ret = pr-1 if res == "won" else -1; T[how, "all"].add(ret); T[how, r["k"]].add(ret); done.append(dict(g=x["g"], t=x["t"], a=S["names"][r["pid"]], k=r["k"], how=how, side=side, line=line, price=round(pr, 3), act=float(act), won=res == "won"))
-    if trial[0.][1] >= 400: w = min(trial, key=lambda q: trial[q][0]/trial[q][1])
-    M = defaultdict(dict); [M[a].__setitem__(b, v.out()) for (a, b), v in T.items()]
+    ch.week(); M = defaultdict(dict); [M[a].__setitem__(b, v.out()) for (a, b), v in T.items()]; skip = ("fd_books" if ch.ours() else "fd_model",)          # suggest from whichever has given the better chances
+    bench = {(a, b) for a, v in M.items() for b, x in v.items() if x["n"] >= 50 and x["hi"] < 0}                                                              # stop suggesting what has clearly been losing
     # ---------- coming games ----------
     fut = now[(now.future == 1) & (now.kick > NOW)]; inj = {}
     try:
@@ -278,7 +257,11 @@ def main():
             if not q or (q["inj"] and q["inj"][0] == "Out"): continue
             r = dict(pid=pid, k=k, **v)
             if not agree(r): hidden += 1; continue
-            for how, book, side, line, pr, c in picks(r, q.get(k), sp, cur, w): bets.append(dict(a=q["a"], pos=q["pos"], team=q["team"], opp=q["opp"], g=q["g"], t=q["t"], k=k, how=how, book=book, side=side, line=line, price=round(pr, 3), chance=round(c, 4), edge=round(c*pr-1, 4), proj=q.get(k), least=round(1/c, 3), inj=q["inj"], seen=boards["t"]))
+            if any(r.get(z) for z in "fd"):
+                z = ch.best(r, q.get(k), cur)
+                if z is not None: q.setdefault("best", {})[k] = round(z, 3 if k == "td" else 1)
+            for how, book, side, line, pr, c in picks(r, q.get(k), ch, cur):
+                if how not in skip and not {(how, k), (how, "all")} & bench: bets.append(dict(a=q["a"], pos=q["pos"], team=q["team"], opp=q["opp"], g=q["g"], t=q["t"], k=k, how=how, book=book, side=side, line=line, price=round(pr, 3), chance=round(c, 4), edge=round(c*pr-1, 4), proj=q.get(k), least=round(1/c, 3), inj=q["inj"], seen=boards["t"]))
     best = {}
     for b in sorted(bets, key=lambda b: (b["how"].endswith("model"), -b["edge"])):                                       # one row per player, stat and bookmaker; note when both methods agree
         q = (b["a"], b["k"], b["book"]); old = best.get(q)
@@ -290,6 +273,8 @@ def main():
         q = [b["g"], b["a"], b["k"], b["book"]]
         if not any(h["q"] == q for h in S["history"]): S["history"].append(dict(q=q, t=b["t"], how=b["how"], side=b["side"], line=b["line"], price=b["price"]))
     R = {}
+    for h in S["history"]:
+        if h["q"][2] == "td" and h.get("r") == "push": h["r"] = "lost"               # an earlier version called these ties
     for h in S["history"]:                                                      # settle earlier suggestions at the first line shown
         if h.get("r") or h["q"][0] not in donegames: continue
         n = nm(h["q"][1]); q = rowof.get((h["q"][0], n)); col = "td" if h["q"][2] == "td" else STATS[h["q"][2]][0]
@@ -298,9 +283,9 @@ def main():
     for b in ("fanduel", "prizepicks"):
         t = Tally(); [t.add(h["price"]-1 if h["r"] == "won" else -1) for h in S["history"] if h["q"][3] == b and h.get("r") in ("won", "lost")]; R[b] = t.out() if t.n else None
     write("football/state.json", S)
-    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, mix=w, learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
+    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], recent=done[-40:], notes=S["notes"]))
-    print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props; mix", w); [print("problem:", x) for x in S["notes"]]
+    print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); [print("problem:", x) for x in S["notes"]]
     return 0 if ok else 1
 
 if __name__ == "__main__": sys.exit(main())

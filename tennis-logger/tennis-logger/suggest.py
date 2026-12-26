@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Lists possible bets on upcoming matches at FanDuel and Pinnacle, and keeps score of what it suggested. Places no bets.
 
-FanDuel:  its price beats Pinnacle's fair price, or beats the mix of both books' prices and our model.
+FanDuel:  its price beats Pinnacle's fair price by 1% or more, or beats the mix of both books' prices and our model.
+Our model is used only while grade.py finds that it improves on Pinnacle's own price.
 Pinnacle: its price beats the mix of its own fair price and our model by 1% or more.
 """
 import json, os, sys, time
@@ -60,13 +61,13 @@ def court(e, st, a, b):
         if k in n: return v
     return st["surf"].get(a) or st["surf"].get(b) or "Hard"
 
-def judge(m, mix):
+def judge(m, mix, ours=False):
     """possible bets on one match: at most one per bookmaker"""
-    out = []; f, p, q = m.get("f"), m.get("p"), m.get("m")
+    out = []; f, p, q = m.get("f"), m.get("p"), m.get("m") if ours else None           # our model counts only while it improves on Pinnacle's price
     if f and p:
-        g = fair(*p); e = (g*f[0]-1, (1-g)*f[1]-1); i = int(e[1] > e[0]); gap = (i, e[i], (g, 1-g)[i]) if e[i] > 0 else None; mixd = None
+        g = fair(*p); e = (g*f[0]-1, (1-g)*f[1]-1); i = int(e[1] > e[0]); gap = (i, e[i], (g, 1-g)[i]) if e[i] >= .01 else None; mixd = None
         if q:
-            h = prob(((lg(fair(*f))+lg(g))/2, lg(q)), mix); e = (h*f[0]-1, (1-h)*f[1]-1); i = int(e[1] > e[0]); mixd = (i, e[i], (h, 1-h)[i]) if e[i] > 0 else None
+            h = prob(((lg(fair(*f))+lg(g))/2, lg(q)), mix); e = (h*f[0]-1, (1-h)*f[1]-1); i = int(e[1] > e[0]); mixd = (i, e[i], (h, 1-h)[i]) if e[i] >= .01 else None
         if gap and (not mixd or mixd[0] == gap[0]): out.append(("fanduel", "pinnacle", bool(mixd), *gap, f))
         elif mixd and not gap: out.append(("fanduel", "blend", False, *mixd, f))
     if p and q:
@@ -87,7 +88,7 @@ def main():
     S.pop("probe", None)
     items = [dict(a=m["a"], b=m["b"], l="ATP", e=m["event"], start=m["start"], t=m["last"]["t"], f=[m["last"]["fa"], m["last"]["fb"]], p=[m["last"]["pa"], m["last"]["pb"]] if "pa" in m["last"] else None) for m in read("log.json", {}).get("matches", []) if not m.get("result")]
     items += S["snap"]; items = [dict(m) for m in items if when(m["start"]) > NOW]
-    L = learned(); mix = L["mix"]["w"] if (L.get("mix") or {}).get("use") else MIX; books = {}
+    L = learned(); mix = L["mix"]["w"] if (L.get("mix") or {}).get("use") else MIX; books = {}; S["ours"] = bool((L.get("mix") or {}).get("earns"))
     for tour in ("atp", "wta"):
         T, key, brain, st, info, _ = table(tour)
         if not info["rows"]: S["notes"].append("The results site can't be reached, so ratings may be out of date.") if tour == "atp" else None
@@ -104,7 +105,7 @@ def main():
         if k not in best or m["t"] > best[k]["t"]: best[k] = m
     S["bets"] = []; S["checked"] = 0; S["other"] = []
     for k, m in sorted(best.items(), key=lambda x: x[1]["start"]):
-        S["checked"] += 1; J = judge(m, mix); base = {x: m.get(x) for x in ("a", "b", "l", "e", "start", "t", "s", "m", "f", "p")}
+        S["checked"] += 1; J = judge(m, mix, S["ours"]); base = {x: m.get(x) for x in ("a", "b", "l", "e", "start", "t", "s", "m", "f", "p")}
         if not J: S["other"].append(base)
         for j in J:
             S["bets"].append(dict(base, **j))
