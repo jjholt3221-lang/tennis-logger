@@ -30,7 +30,8 @@ Man and zone coverage, play calling, separation and rushing-skill stats; tennis 
 
 ## Ideas not yet tested
 - 17% of football lines still have no player name; most are touchdown lines on fringe players and defenders. Rerun `dev/match_names.py --save` now and then.
-- 3,600 of 12,500 FanDuel-priced tennis matches (Jan-Dec) have no official result. Many are grand slam and WTA qualifying, which the results site lacks. A free, allowed source of qualifying results would add about a third more graded matches.
+- 3,600 of 12,500 FanDuel-priced tennis matches (Jan-Dec) have no official result. Many are grand slam and WTA qualifying, which the results site lacks. A free, allowed source of qualifying results could add a lot of graded matches; first check how many of the missing ones it covers.
+- The weights on DraftKings and PrizePicks gaps (`fit.b.fd`) differ a lot between two computers given the same data (0.19 and 0.03 on GitHub, 0.08 and 0.12 here). Find out why, and test a steadier fit.
 - Football yardage bets by stat, line size and gap between books, once more games are graded.
 - Whether the closing price beats the price taken, for football.
 
@@ -48,4 +49,4 @@ The replayed record (`methods`) is rebuilt on every run. Most edges sit close to
 ## Change log
 - 2026-12-25: honest football chances, touchdown losses counted, official tennis results only.
 - 2026-12-26 (morning): FIXED name differences that left out or misgraded 8 regular players (Cam Ward, Cam Skattebo, Chig Okonkwo, Jacory Croskey-Merritt, Reggie Virgil, Ben Yurosek, Bam Knight, Jam Miller), plus snap counts for Kenny Gainwell, Gabe Davis and others. Bam Knight's and Travis Hunter's real yards were being counted as zero.
-- 2026-12-26 (morning): ADDED names for 40 nameless players (757 lines), mostly injured starters. Check on 342 known players: 227 found, 1 wrong. Effect: the replayed yardage record fell from 109 bets at +15% to 48 bets at -9%, so the earlier profit was luck and missing players, not an edge. Typical miss is about the same as the bookmakers'.
+- 2026-12-26 (morning): ADDED names for 40 nameless players (757 lines), mostly injured starters. Check on 342 known players: 227 found, 1 wrong. Effect: the replayed yardage record on GitHub fell from 109 bets at +15% to 90 bets at -1% (48 bets at -9% in the scratch replay), so the earlier profit was luck and missing players, not an edge. Typical miss is about the same as the bookmakers'.
