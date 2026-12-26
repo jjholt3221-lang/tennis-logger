@@ -29,12 +29,23 @@ Every job saves with `publish.sh`. Pages: index.html, bets.html, football.html o
 Man and zone coverage, play calling, separation and rushing-skill stats; tennis ratings learned from past prices; tennis form against the price. Routes help touchdowns slightly.
 
 ## Ideas not yet tested
-- 24% of football lines have no player name (`names` in football/state.json fills in as players appear in upcoming lines).
+- 17% of football lines still have no player name; most are touchdown lines on fringe players and defenders. Rerun `dev/match_names.py --save` now and then.
+- 3,600 of 12,500 FanDuel-priced tennis matches (Jan-Dec) have no official result. Many are grand slam and WTA qualifying, which the results site lacks. A free, allowed source of qualifying results would add about a third more graded matches.
 - Football yardage bets by stat, line size and gap between books, once more games are graded.
 - Whether the closing price beats the price taken, for football.
+
+## Player names
+- Bookmakers, snap counts and the stats sometimes spell a player differently ("Cameron Ward" is "Cam Ward"). `SAME` in nfl_features.py joins them. The football log prints "names to look up:"; anyone listed there needs adding.
+- Past lines carry only a player number. `football/names.json` holds the numbers worked out by `dev/match_names.py`; a name from the bookmaker always replaces it.
+- Watch for missing groups. Without the injured players, the record covered only players who stayed healthy, and it looked much better than it was.
+
+## Reading the football record
+The replayed record (`methods`) is rebuilt on every run. Most edges sit close to the 1% cutoff, so tiny differences between computers move many bets in or out: the same data gave 109 bets on GitHub and 133 here. Judge a change by "said v happened" and "typical miss", not by a jump in this record. The suggestions really shown (`record`, `history`) are never recalculated.
 
 ## Testing
 `python3 dev/replay.py` replays the football season without using odds calls. For tennis, `grade.summary()` can be rerun on the saved `grades/2026-*.json`.
 
 ## Change log
 - 2026-12-25: honest football chances, touchdown losses counted, official tennis results only.
+- 2026-12-26 (morning): FIXED name differences that left out or misgraded 8 regular players (Cam Ward, Cam Skattebo, Chig Okonkwo, Jacory Croskey-Merritt, Reggie Virgil, Ben Yurosek, Bam Knight, Jam Miller), plus snap counts for Kenny Gainwell, Gabe Davis and others. Bam Knight's and Travis Hunter's real yards were being counted as zero.
+- 2026-12-26 (morning): ADDED names for 40 nameless players (757 lines), mostly injured starters. Check on 342 known players: 227 found, 1 wrong. Effect: the replayed yardage record fell from 109 bets at +15% to 48 bets at -9%, so the earlier profit was luck and missing players, not an edge. Typical miss is about the same as the bookmakers'.

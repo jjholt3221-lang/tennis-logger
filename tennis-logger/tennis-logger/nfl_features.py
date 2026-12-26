@@ -9,8 +9,12 @@ GROUPS = dict(
     usage="snap snapl tshare ashare adot cshare".split(), redzone="rzt ezt in10 in5 glshare teamrz".split(), defense="depa_p depa_r dpress dvs_pos dvs_ypt".split(),
     pace="plays oplays secs osecs npass onpass proe".split(), weather="wind cold dome".split(),
     health="q dnp lim missed out_t out_c back_t back_c ol_out db_out".split(), qb="qb_ypa qb_epa qb_new press_allowed".split())
+# the same player under another name at a bookmaker or in the snap counts -> the name used in the stats (all squeezed the way nm() does)
+SAME = dict(cameronward="camward", cameronskattebo="camskattebo", chigoziemokonkwo="chigokonkwo", chigoziemokonokwo="chigokonkwo", zonovanknight="bamknight", jacorymerritt="jacorycroskeymerritt", reginaldvirgil="reggievirgil",
+            benjaminyurosek="benyurosek", jamarionmiller="jammiller", kennethgainwell="kennygainwell", gabrieldavis="gabedavis", michaelwoods="mikewoods", dwayneeskridge="deeeskridge", olabisijohnson="bisijohnson", benwatson="benjaminwatson", jodyfortson="josephfortson")
+PLAYS_AS = {"00-0040718": "WR"}                                              # Travis Hunter is listed as a cornerback, which hid his catches
 def nm(n):
-    n = unicodedata.normalize("NFKD", str(n)).encode("ascii", "ignore").decode().lower(); return re.sub(r" (jr|sr|ii|iii|iv|v)$", "", re.sub(r"[^a-z ]", "", n.replace("-", " ")).strip()).replace(" ", "")
+    n = unicodedata.normalize("NFKD", str(n)).encode("ascii", "ignore").decode().lower(); n = re.sub(r" (jr|sr|ii|iii|iv|v)$", "", re.sub(r"[^a-z ]", "", n.replace("-", " ")).strip()).replace(" ", ""); return SAME.get(n, n)
 def ew(v, half, k, prior, cap=20):
     v = v[-cap:]; n = len(v); s = w = 0.
     for i, x in enumerate(v): a = .5**((n-1-i)/half); s += a*x; w += a

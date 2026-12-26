@@ -30,7 +30,7 @@ F = lambda f: os.path.join(HERE, f)
 def nm(n):
     n = unicodedata.normalize("NFKD", str(n)).encode("ascii", "ignore").decode()
     if "," in n: a, b = n.split(",", 1); n = b+" "+a
-    return re.sub(r" (jr|sr|ii|iii|iv|v)$", "", re.sub(r"[^a-z ]", "", n.lower().replace("-", " ")).strip()).replace(" ", "")
+    n = re.sub(r" (jr|sr|ii|iii|iv|v)$", "", re.sub(r"[^a-z ]", "", n.lower().replace("-", " ")).strip()).replace(" ", ""); return nf.SAME.get(n, n)
 def read(f, d):
     try:
         with open(F(f), encoding="utf-8") as h: return json.load(h)
@@ -56,7 +56,7 @@ def ew(v, half, k, prior):
 def frame():
     """every player-game since 2018 plus the coming week's, each described only by what came before it"""
     d = pd.concat([pd.read_csv(table(f"{NFLV}/stats_player/stats_player_week_{y}.csv", f"p{y}.csv", y == SEASON), usecols=COLS, low_memory=False) for y in range(2018, SEASON+1)])
-    d = d[d.position.isin(list(PRIOR))].copy(); d["position"] = d.position.astype(str); z = COLS[8:]; d[z] = d[z].fillna(0); d["td"] = ((d.rushing_tds+d.receiving_tds+d.special_teams_tds) > 0)*1.
+    d["position"] = d.player_id.map(nf.PLAYS_AS).fillna(d.position); d = d[d.position.isin(list(PRIOR))].copy(); d["position"] = d.position.astype(str); z = COLS[8:]; d[z] = d[z].fillna(0); d["td"] = ((d.rushing_tds+d.receiving_tds+d.special_teams_tds) > 0)*1.
     g = pd.read_csv(table(GAMES, "games.csv"), low_memory=False); g = g[g.season >= 2018]
     g["kick"] = [datetime.fromisoformat(f"{a}T{b if isinstance(b, str) else '13:00'}").replace(tzinfo=ET).astimezone(timezone.utc) for a, b in zip(g.gameday, g.gametime)]
     todo = g[(g.season == SEASON) & (g.kick > NOW-timedelta(hours=5)) & (g.kick < NOW+timedelta(days=7)) & ~g.game_id.isin(set(d.game_id))]
@@ -206,11 +206,12 @@ def main():
             write("football/upcoming.json", boards)
     except (Stop, RuntimeError) as e:
         S["notes"].append("This month's free OddsPapi calls are used up." if "LIMIT_EXCEEDED" in str(e) else str(e)); ok = "INVALID" not in str(e)
-    names = {k: nm(v) for k, v in S["names"].items()}
+    real = {nm(v) for v in S["names"].values()}; label = {**{k: v for k, v in read("football/names.json", {}).items() if nm(v) not in real}, **S["names"]}      # names worked out by dev/match_names.py; the bookmaker's own name always wins
+    names = {k: nm(v) for k, v in label.items()}
     # ---------- grade ----------
     d["nm"] = d.player_display_name.map(nm); now = d[d.season == SEASON]; rowof = {(r.game_id, r.nm): r for r in now.itertuples()}
     sn = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{SEASON}.csv", f"sn{SEASON}.csv"), low_memory=False); played = {(a, nm(b)) for a, b, c in zip(sn.game_id, sn.player, sn.offense_snaps) if c > 0}; donegames = set(sn.game_id)
-    T = defaultdict(Tally); acc = defaultdict(lambda: [0, 0., 0., 0.]); unknown = total = odd = 0; done = []; ch = Chances(sp); lastwk = None
+    T = defaultdict(Tally); known = set(now.nm); lost = defaultdict(int); acc = defaultdict(lambda: [0, 0., 0., 0.]); unknown = total = odd = 0; done = []; ch = Chances(sp); lastwk = None
     weekof = dict(zip(g.game_id, g.season*100+g.week)); have = {x["g"]: read(f"grades/nfl/{x['g']}.json", None) for x in S["games"].values()}; G = sorted((x for x in S["games"].values() if (have[x["g"]] or {}).get("v") == VERSION and x["g"] in donegames), key=lambda x: x["t"])
     for x in G:
         t = int(weekof[x["g"]])
@@ -219,6 +220,7 @@ def main():
             total += 1; n = names.get(r["pid"])
             if not agree(r): odd += 1; continue
             if not n: unknown += 1; continue
+            lost[n] += n not in known and r["k"] != "td"                            # a yardage line for someone the stats have never heard of is a spelling difference: add it to SAME
             q = rowof.get((x["g"], n)); col = "td" if r["k"] == "td" else STATS[r["k"]][0]
             if q is None and (x["g"], n) not in played: continue               # didn't play: no bet
             act = getattr(q, col) if q is not None else 0; proj = getattr(q, "p_"+r["k"]) if q is not None else None; proj = None if proj is None or proj != proj else proj
@@ -230,7 +232,7 @@ def main():
             for how, book, side, line, pr, c in B:
                 res = result(side, line, act)
                 if res == "push": continue
-                ret = pr-1 if res == "won" else -1; T[how, "all"].add(ret); T[how, r["k"]].add(ret); done.append(dict(g=x["g"], t=x["t"], a=S["names"][r["pid"]], k=r["k"], how=how, side=side, line=line, price=round(pr, 3), act=float(act), won=res == "won"))
+                ret = pr-1 if res == "won" else -1; T[how, "all"].add(ret); T[how, r["k"]].add(ret); done.append(dict(g=x["g"], t=x["t"], a=label[r["pid"]], k=r["k"], how=how, side=side, line=line, price=round(pr, 3), act=float(act), won=res == "won"))
     ch.week(); M = defaultdict(dict); [M[a].__setitem__(b, v.out()) for (a, b), v in T.items()]; skip = ("fd_books" if ch.ours() else "fd_model",)          # suggest from whichever has given the better chances
     bench = {(a, b) for a, v in M.items() for b, x in v.items() if x["n"] >= 50 and x["hi"] < 0}                                                              # stop suggesting what has clearly been losing
     # ---------- coming games ----------
@@ -285,7 +287,7 @@ def main():
     write("football/state.json", S)
     write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], recent=done[-40:], notes=S["notes"]))
-    print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); [print("problem:", x) for x in S["notes"]]
+    print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); print("names to look up:", {k: v for k, v in lost.items() if v}); [print("problem:", x) for x in S["notes"]]
     return 0 if ok else 1
 
 if __name__ == "__main__": sys.exit(main())
