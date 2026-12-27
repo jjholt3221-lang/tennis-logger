@@ -6,7 +6,7 @@
 3. Lists possible bets for the coming games, with injury reports and headlines. Places no bets.
 """
 import io, json, math, os, re, sys, time, unicodedata, warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
@@ -254,8 +254,9 @@ def main():
         by = defaultdict(dict)
         for b, rows in x["books"].items():
             for pid, k, v in rows: by[pid, k][b[0]] = v
+        on = {names.get(pid) for pid, _ in by}; vote = Counter(gid for (gid, m), u in at.items() if m in on and abs((when(u["t"])-when(x["start"])).total_seconds()) < 2*86400); game = vote.most_common(1)[0][0] if vote else None      # the game most of these players are in, so someone with the same name in another game isn't mixed up
         for (pid, k), v in by.items():
-            seen += 1; n = names.get(pid); q = next((u for (gid, m), u in at.items() if m == n and abs((when(u["t"])-when(x["start"])).total_seconds()) < 2*86400), None)
+            seen += 1; n = names.get(pid); q = at.get((game, n))
             if not q or (q["inj"] and q["inj"][0] == "Out"): continue
             r = dict(pid=pid, k=k, **v)
             if not agree(r): hidden += 1; continue
