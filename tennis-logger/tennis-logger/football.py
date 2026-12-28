@@ -148,6 +148,15 @@ def game_of(f, g):
     q = g[(((g.home_team == a) & (g.away_team == b)) | ((g.home_team == b) & (g.away_team == a))) & (abs(g.kick-t) < timedelta(days=3))]
     return (q.game_id.iloc[0], q.kick.iloc[0]) if len(q) else (None, None)
 
+def worth_asking(g, calls, now=NOW):
+    """today's odds cost 3 calls. A game in the next 14 hours always gets them; the evening before does only if every later game day this month could still have its own (3 calls, plus 1 to find the results)"""
+    k = g.kick[g.kick > now]; k = k[k < now+timedelta(days=45)]; h = timedelta(hours=1)
+    if not (k < now+30*h).any() or calls+3 > BUDGET: return False
+    if ((k > now+h) & (k < now+14*h)).any(): return True
+    day = now.astimezone(ET).date(); days = {x.astimezone(ET).date() for x in k if x > now+14*h}
+    if day.month == 1: days |= {x for x in (max([day, *days])+timedelta(days=i) for i in range(1, 32)) if x.weekday() > 4}      # playoff games are only scheduled a week or so ahead
+    return calls+3+4*sum((x.year, x.month) == (day.year, day.month) for x in days) <= BUDGET
+
 # ---------- deciding ----------
 def picks(r, proj, ch, now):
     """what each method would bet: (method, book, side, line, price, chance)"""
@@ -195,8 +204,7 @@ def main():
             for f in call("fixtures", tournamentId=31) or []:
                 gid, kick = game_of(f, g)
                 if gid in gone and gid.startswith(str(SEASON)) and f["fixtureId"] not in S["games"]: S["games"][f["fixtureId"]] = dict(g=gid, t=iso(kick))
-        soon = g[(g.kick > NOW) & (g.kick < NOW+timedelta(hours=30))]
-        if len(soon) and S["calls"]+3 <= BUDGET and (not boards or not S["odds"] or NOW-when(S["odds"]) > timedelta(hours=11)):       # today's lines
+        if worth_asking(g, S["calls"]) and (not boards or not S["odds"] or NOW-when(S["odds"]) > timedelta(hours=11)):       # today's lines
             boards = dict(v=VERSION, t=iso(NOW), games={}); S["odds"] = iso(NOW)
             for b in BOOKS:
                 time.sleep(1.1); x = call("odds-by-tournaments", tournamentIds="31", bookmaker=b); S["calls"] += 1; x = [x] if isinstance(x, dict) else x or []; n = 0
