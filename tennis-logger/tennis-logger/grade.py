@@ -346,41 +346,26 @@ def football(t0, minutes=25):
         save(f2, dict(v=L.VERSION, at={k: rows(m) for k, m in (("24h", 1440), ("6h", 360), ("start", 5))})); n += 1
     print(n, "NFL games' past lines fetched"); return n
 
-MORE = ("novig.us", "kalshi", "caesars", "prophetx", "espnbet", "betmgm", "draftkings-predictions", "betonline.ag", "pinnacle", "thescore", "circasports", "bet365", "fanatics", "hardrockbet", "betrivers")
-def yardsticks(t0, minutes, most=6):
-    """other bookmakers' past NFL yardage lines, to compare FanDuel and DraftKings with (dev/books.py). First a look at three games to see who carries them, then every game"""
+MORE = ("pinnacle", "novig.us", "caesars")                  # a look at three games on Dec 28, 2026 showed who carries yardage lines: grades/nfl_more/books.json
+def yardsticks(t0, minutes):
+    """other bookmakers' past NFL yardage lines, to compare FanDuel and DraftKings with (dev/books.py). Newest games first; each call takes about half a minute, so a season fills in over several runs"""
     import nfl_lines as L
     try:
         with open(os.path.join(HERE, "football", "state.json"), encoding="utf-8") as h: games = json.load(h)["games"]
         with open(os.path.join(HERE, "football_markets.json"), encoding="utf-8") as h: cat = json.load(h)
     except (OSError, ValueError, KeyError): return 0
-    os.makedirs(P("nfl_more"), exist_ok=True); todo = sorted(games.items(), key=lambda q: q[1]["t"], reverse=True); clock = [0.]; n = fails = 0
-    def fetch(fid, books):
-        time.sleep(max(0, PAUSE+1.3-(time.monotonic()-clock[0]))); clock[0] = time.monotonic(); return (call("historical-odds", fixtureId=fid, bookmakers=",".join(books)) or {}).get("bookmakers") or {}
-    def main(B, b, t): return [[pid, k, *v] for (pid, k), x in L.lines(B.get(b), cat, t, {}).items() if k != "td" for v in [L.main_line(x)] if v]
-    who = load("nfl_more/books.json", {})
-    if not who.get("use"):
-        seen = {b: [] for b in MORE}
-        for fid, x in [todo[int(len(todo)*q)] for q in (0, .3, .7)] if len(todo) > 9 else []:
-            for i in range(0, len(MORE), 3):
-                try: B = fetch(fid, MORE[i:i+3])
-                except RuntimeError as e: print("skipped", MORE[i:i+3], e); continue
-                for b in MORE[i:i+3]: seen[b].append(len(main(B, b, when(x["t"])-timedelta(minutes=75))))
-        who = dict(seen=seen, use=[b for b in sorted(MORE, key=lambda b: -sum(seen[b])) if sum(seen[b]) >= 20][:most]); print("who carries player yardage lines (lines in three games):", seen); save("nfl_more/books.json", who)
-    for fid, x in todo:
-        f = f"nfl_more/{x['g']}.json"
-        if not who["use"] or os.path.exists(P(f)): continue
+    os.makedirs(P("nfl_more"), exist_ok=True); n = t = fails = 0
+    for fid, x in sorted(games.items(), key=lambda q: q[1]["t"], reverse=True):
+        f = f"nfl_more/{x['g']}.json"; at = load(f, {}).get("at") or {k: {} for k in ("6h", "75m", "start")}; need = [b for b in MORE if b not in at["75m"]]
+        if not need: continue
         if (time.monotonic()-t0)/60 > minutes or fails >= 5: break
-        out = {"6h": {}, "75m": {}, "start": {}}
-        try:
-            for i in range(0, len(who["use"]), 3):
-                B = fetch(fid, who["use"][i:i+3])
-                for b in who["use"][i:i+3]:
-                    for k, m in (("6h", 360), ("75m", 75), ("start", 5)): out[k][b] = main(B, b, when(x["t"])-timedelta(minutes=m))
-            fails = 0
+        time.sleep(max(0, PAUSE+1.3-(time.monotonic()-t))); t = time.monotonic()
+        try: B = (call("historical-odds", fixtureId=fid, bookmakers=",".join(need)) or {}).get("bookmakers") or {}; fails = 0
         except RuntimeError as e: fails += 1; print("skipped", x["g"], e); continue
-        save(f, dict(v=L.VERSION, at=out)); n += 1
-    print(n, "NFL games' lines fetched from", who["use"]); return n
+        for b in need:
+            for k, m in (("6h", 360), ("75m", 75), ("start", 5)): at[k][b] = [[pid, s, *v] for (pid, s), y in L.lines(B.get(b), cat, when(x["t"])-timedelta(minutes=m), {}).items() if s != "td" for v in [L.main_line(y)] if v]
+        save(f, dict(v=L.VERSION, at=at)); n += 1
+    print(n, "NFL games' lines fetched from", MORE); return n
 
 def probe(months):
     """one-time look: does OddsPapi hold PrizePicks' past tennis lines, and for which stats?"""
@@ -414,7 +399,7 @@ def main():
         try: nfl = football(t0)
         except Stop: raise
         except Exception as e: nfl = 0; print("NFL lines failed:", type(e).__name__, e)
-        try: yardsticks(t0, 60)
+        try: yardsticks(t0, 45)
         except Stop: raise
         except Exception as e: print("Other bookmakers' NFL lines failed:", type(e).__name__, e)
         if nfl: limit = min(limit, 45)                                                      # finish early so the football page gets its numbers soon
