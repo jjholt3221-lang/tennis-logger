@@ -372,6 +372,7 @@ def main():
         if not KEY: raise Stop("No ODDSPAPI_KEY yet. Add it under Settings, Secrets and variables, Actions.")
         ac = call("account") or {}; have = {b for s in ac.get("subscriptions", []) if s.get("is_active", True) for b in (s.get("bookmakers") or {})}
         pin = next((x for x in ("pinnacle", "pinnacle+30", "pinnacle+5", "ps3838", "pin88") if x in have), None if have else "pinnacle+30")
+        print(len(have), "bookmakers on this plan:", ", ".join(sorted(have)))
         if have and "fanduel" not in have: raise Stop("This OddsPapi plan doesn't include FanDuel.")
         if not pin: ix["notes"].append("This OddsPapi plan doesn't include Pinnacle, so only the model is compared.")
         try: nfl = football(t0)
