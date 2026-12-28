@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
 import grade, news, nfl_features as nf, nfl_plays as pl
-from nfl_fit import EDGE, Chances
+from nfl_fit import EDGE, Chances, moves
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
 from nfl_lines import BOOKS, PP, VERSION, agree, catalogue as build, lines, slim
@@ -131,6 +131,9 @@ class Spread:
     def implied(s, k, line, p, now, size=None):
         """the projection a bookmaker's line and prices amount to. To compare bookmakers, give them all the same size, so they're read off the same past results"""
         r = s.ratios(k, (size or line)*1.03, now); return line/max(np.quantile(r, min(max(1-p, .02), .98)), .05)
+    def shifted(s, k, line, p, other, now):
+        """a bookmaker gives chance p of going over `line`: its chance of going over another line"""
+        r = s.ratios(k, line*1.03, now)*s.implied(k, line, p, now); return min(max(p+np.mean(r > other)-np.mean(r > line), .01), .99)
 
 # ---------- lines ----------
 def catalogue(S):
@@ -274,7 +277,7 @@ def main():
     for b in bets[:20]: b["news"] = news.check(b["a"], "NFL", 6, now=NOW)
     for b in bets:
         q = [b["g"], b["a"], b["k"], b["book"]]
-        if not any(h["q"] == q for h in S["history"]): S["history"].append(dict(q=q, t=b["t"], how=b["how"], side=b["side"], line=b["line"], price=b["price"]))
+        if not any(h["q"] == q for h in S["history"]): S["history"].append(dict(q=q, t=b["t"], how=b["how"], side=b["side"], line=b["line"], price=b["price"], seen=b["seen"]))
     R = {}
     for h in S["history"]:
         if h["q"][2] == "td" and h.get("r") == "push": h["r"] = "lost"               # an earlier version called these ties
@@ -283,10 +286,16 @@ def main():
         n = nm(h["q"][1]); q = rowof.get((h["q"][0], n)); col = "td" if h["q"][2] == "td" else STATS[h["q"][2]][0]
         if q is None and (h["q"][0], n) not in played: h["r"] = "void"; continue
         h["act"] = float(getattr(q, col)) if q is not None else 0.; h["r"] = result(h["side"], h["line"], h["act"])
+    late = {g_: {(names.get(r["pid"]), r["k"]): r["f"] for r in x["rows"] if r.get("f")} for g_, x in have.items() if (x or {}).get("v") == VERSION}
+    for h in S["history"]:                                                      # FanDuel's own line 75 minutes before kickoff, and what the suggestion was worth judged by it. Worked out once, then kept
+        g_, who, k, b = h["q"]
+        if b != "fanduel" or k == "td" or "late" in h or g_ not in late or when(h.get("seen") or h["t"])-when(h["t"]) > timedelta(minutes=-75) and h.get("seen"): continue
+        f = h["late"] = late[g_].get((nm(who), k))
+        if f: q = sp.shifted(k, f[0], fair(f[1], f[2]), h["line"], int(weekof[g_])); h["val"] = round(float(q if h["side"] == "o" else 1-q)*h["price"]-1, 4)
     for b in ("fanduel", "prizepicks"):
         t = Tally(); [t.add(h["price"]-1 if h["r"] == "won" else -1) for h in S["history"] if h["q"][3] == b and h.get("r") in ("won", "lost")]; R[b] = t.out() if t.n else None
     write("football/state.json", S)
-    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, bets=bets, checked=seen, odds=boards.get("t"),
+    write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, move=moves(S["history"]), bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], recent=done[-40:], notes=S["notes"]))
     print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); print("names to look up:", {k: v for k, v in lost.items() if v}); [print("problem:", x) for x in S["notes"]]
     return 0 if ok else 1

@@ -70,3 +70,12 @@ class Chances:
             v = [x for x in s.said if a <= x[0] < b]
             if v: out.append([a, b, len(v), round(sum(x[0] for x in v)/len(v), 4), round(sum(x[1] for x in v)/len(v), 4)])
         return dict(fd=out, pp=[len(s.pp), *(round(sum(x[i] for x in s.pp)/len(s.pp), 4) for i in (0, 1))] if s.pp else None, ours=s.ours(), w=s.w, b={k: [round(float(x), 3) for x in v] for k, v in s.b.items()})
+
+def moves(H):
+    """did FanDuel's line move toward the suggestions, and what were they worth judged by its later line? The margin is counted by game, since one game's lines move together"""
+    v = [h for h in H if h.get("late") and h.get("r") != "void"]; G = {}
+    if not v: return None
+    d = [(h["late"][0]-h["line"])*(1 if h["side"] == "o" else -1) for h in v]; m = sum(h["val"] for h in v)/len(v)
+    for h in v: G[h["q"][0]] = G.get(h["q"][0], 0.)+h["val"]-m
+    n = len(G); e = (1.96+2.9/(n-1))*(sum(x*x for x in G.values())*n/(n-1))**.5/len(v) if n > 1 else None      # wider when there are only a few games
+    return dict(n=len(v), games=n, up=sum(x > 0 for x in d), same=sum(x == 0 for x in d), down=sum(x < 0 for x in d), val=round(m, 4), lo=None if e is None else round(m-e, 4), hi=None if e is None else round(m+e, 4))
