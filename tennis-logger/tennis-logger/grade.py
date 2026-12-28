@@ -327,22 +327,23 @@ def summary(months, ix, info, brains):
                 live=hit, results=info, brains=brains, first=min((x[0] for x in rows), default=None), recent=recent, skip=ix.get("skip", []), notes=ix["notes"])
 
 def football(t0, minutes=25):
-    """past NFL lines for football.py, 75 minutes before kickoff. Done here because only one job at a time can use the price-history service."""
+    """past NFL lines for football.py, 75 minutes before kickoff, plus the lines a day, six hours and five minutes before (dev/timing.py). Done here because only one job at a time can use the price-history service."""
     import nfl_lines as L
     try:
         with open(os.path.join(HERE, "football", "state.json"), encoding="utf-8") as h: games = json.load(h)["games"]
         with open(os.path.join(HERE, "football_markets.json"), encoding="utf-8") as h: cat = json.load(h)
     except (OSError, ValueError, KeyError): return 0
     if cat.get("v") != L.VERSION: return 0
-    os.makedirs(P("nfl"), exist_ok=True); n = 0; t = 0; fails = 0
+    [os.makedirs(P(x), exist_ok=True) for x in ("nfl", "nfl_times")]; n = 0; t = 0; fails = 0
     for fid, x in sorted(games.items(), key=lambda q: q[1]["t"], reverse=True):
-        f = f"nfl/{x['g']}.json"
-        if load(f, {}).get("v") == L.VERSION: continue
+        f, f2 = f"nfl/{x['g']}.json", f"nfl_times/{x['g']}.json"; main = load(f, {}).get("v") != L.VERSION
+        if not main and load(f2, {}).get("v") == L.VERSION: continue
         if (time.monotonic()-t0)/60 > minutes or fails >= 5: break
         time.sleep(max(0, PAUSE+1.3-(time.monotonic()-t))); t = time.monotonic()
-        try: rows = L.gather((call("historical-odds", fixtureId=fid, bookmakers=",".join(L.BOOKS)) or {}).get("bookmakers") or {}, cat, when(x["t"])-timedelta(minutes=75), {}); fails = 0
+        try: B = (call("historical-odds", fixtureId=fid, bookmakers=",".join(L.BOOKS)) or {}).get("bookmakers") or {}; rows = lambda minutes: L.gather(B, cat, when(x["t"])-timedelta(minutes=minutes), {}); fails = 0
         except RuntimeError as e: fails += 1; print("skipped", x["g"], e); continue
-        save(f, dict(v=L.VERSION, rows=rows)); n += 1
+        if main: save(f, dict(v=L.VERSION, rows=rows(75)))                                 # saved once and never rewritten
+        save(f2, dict(v=L.VERSION, at={k: rows(m) for k, m in (("24h", 1440), ("6h", 360), ("start", 5))})); n += 1
     print(n, "NFL games' past lines fetched"); return n
 
 def probe(months):
