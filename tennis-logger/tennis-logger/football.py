@@ -65,7 +65,7 @@ def frame():
         ros = pd.read_csv(table(f"{NFLV}/weekly_rosters/roster_weekly_{SEASON}.csv", f"ro{SEASON}.csv"), low_memory=False); ros = ros[ros.week == ros.week.max()]
         out = ros[ros.status.isin(["ACT", "INA"])].dropna(subset=["gsis_id"]).drop_duplicates("gsis_id"); active = dict(zip(out.gsis_id, out.team))
         last = d[d.season == SEASON].sort_values("week").groupby("player_id").tail(1); side = {}
-        for r in todo.itertuples(): side[r.home_team] = (r, r.away_team); side[r.away_team] = (r, r.home_team)
+        for r in todo.assign(began=todo.kick <= NOW).sort_values(["began", "kick"]).itertuples(): side.setdefault(r.home_team, (r, r.away_team)); side.setdefault(r.away_team, (r, r.home_team))      # each team's very next game: two can fall within the same seven days
         for r in last.itertuples():
             t = active.get(r.player_id)
             if t in side: q, o = side[t]; new.append(dict(player_id=r.player_id, player_display_name=r.player_display_name, position=r.position, season=SEASON, week=q.week, game_id=q.game_id, team=t, opponent_team=o, future=1))
@@ -238,8 +238,8 @@ def main():
     # ---------- coming games ----------
     fut = now[(now.future == 1) & (now.kick > NOW)]; inj = {}
     try:
-        i = pd.read_csv(table(f"{NFLV}/injuries/injuries_{SEASON}.csv", f"in{SEASON}.csv"), low_memory=False); i = i[i.week == i.week.max()]; wk = int(i.week.max())
-        for r in i.itertuples(): inj[r.gsis_id, wk] = [r.report_status if isinstance(r.report_status, str) else "", r.report_primary_injury if isinstance(r.report_primary_injury, str) else r.practice_primary_injury if isinstance(r.practice_primary_injury, str) else "", r.practice_status if isinstance(r.practice_status, str) else ""]
+        i = pd.read_csv(table(f"{NFLV}/injuries/injuries_{SEASON}.csv", f"in{SEASON}.csv"), low_memory=False); i = i[i.week.notna()]      # every week, since next week's first reports come out before Monday's game
+        for r in i.itertuples(): inj[r.gsis_id, int(r.week)] = [r.report_status if isinstance(r.report_status, str) else "", r.report_primary_injury if isinstance(r.report_primary_injury, str) else r.practice_primary_injury if isinstance(r.practice_primary_injury, str) else "", r.practice_status if isinstance(r.practice_status, str) else ""]
     except Exception: S["notes"].append("The injury report couldn't be read.")
     P = []; at = {}
     for r in fut.itertuples():
