@@ -41,10 +41,13 @@ def get(url, **q):
 def blank(name): return dict(name=name, elo=1500., se=[1500.]*3, n=0, sn=[0]*3, sv=.60, rt=.36, rank=None, pts=None, age=None, ht=None, res=[], last="")
 def surf(s): return {"Clay": 1, "Grass": 2}.get(s, 0)
 
+SAME = {"pyotr nesterov": "petr nesterov", "nikita belozertsev": "nikita bilozertsev"}      # one player, spelled differently by bookmakers and the results site
 def find(state, name):
     """rating key for a name, allowing for extra or missing middle names; None if unsure"""
-    P = state["players"]; k = norm(name)
+    P = state["players"]; k = norm(name); k = SAME.get(k, k)
     if k in P: return k
+    c = [q for q in P if q.replace(" ", "") == k.replace(" ", "")]                         # Xinyu Wang / Xin Yu Wang
+    if len(c) == 1: return c[0]
     w = set(k.split())
     if len(w) < 2: return None
     c = [q for q in P if len(w & set(q.split())) >= 2 and (w <= set(q.split()) or set(q.split()) <= w)]

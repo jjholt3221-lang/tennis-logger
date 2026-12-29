@@ -8,7 +8,8 @@ It works backwards through 2026 a few hours at a time, then keeps up with new ma
 import csv, gzip, io, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone, date
-from bot import MIX, NOW, RES, HERE, ROUND, chance, fair, features, situation, rhythm, find, get, iso, learn, lg, norm, num, surf, when
+from difflib import SequenceMatcher
+from bot import MIX, SAME, NOW, RES, HERE, ROUND, chance, fair, features, situation, rhythm, find, get, iso, learn, lg, norm, num, surf, when
 
 API = os.environ.get("ODDSPAPI_URL", "https://api.oddspapi.io/v4")
 KEY = os.environ.get("ODDSPAPI_KEY", "").strip()
@@ -192,7 +193,7 @@ def table(tour):
     keys = {}; st["surf"] = {}; T = defaultdict(list); pl = st["players"]; X = []; S = []; info = []; flat = []
     def key(n):
         k = norm(n)
-        if k not in keys or keys[k] not in pl: keys[k] = find(st, n) or k
+        if k not in keys or keys[k] not in pl: keys[k] = find(st, n) or SAME.get(k, k)
         return keys[k]
     for r in rows:
         a, b = key(r["winner_name"]), key(r["loser_name"])
@@ -239,6 +240,22 @@ def mistakes(k, q, q0, info):
         if n >= 100: out.append([label, n, round(e, 1), won, round(e0, 1), round((won-e)/math.sqrt(v), 2)])
     return sorted(out, key=lambda r: -abs(r[5]))
 
+def lookalikes(months, books):
+    """matches without a result where the results site has the same opponent, around the same day, against someone with a similar name. Usually one player spelled two ways: add those to SAME in bot.py"""
+    near = {t: defaultdict(list) for t in books}; n = defaultdict(int)
+    for t, (T, _) in books.items():
+        for pair, v in T.items():
+            for x in pair:
+                for y in pair-{x}: near[t][x] += [(y, date.fromisoformat(q[0])) for q in v]
+    for rows in months.values():
+        for m in rows.values():
+            if m.get("s") != 1 or m.get("r") or m["l"] not in ("ATP", "Challenger", "WTA"): continue
+            t = "wta" if m["l"] == "WTA" else "atp"; key = books[t][1]; a, b = key(m["a"]), key(m["b"]); day = when(m["t"]).date()
+            for me, other in ((a, b), (b, a)):
+                for y in {y for y, d in near[t].get(other, ()) if y != me and -2 <= (day-d).days <= 16}:
+                    if set(me.split()[1:]) & set(y.split()[1:]) or SequenceMatcher(None, me, y).ratio() > .75: n[f"{me} / {y}"] += 1
+    return dict(sorted(n.items(), key=lambda x: -x[1])[:60])
+
 def settle(months):
     books, info, bad, brains = {}, {}, [], {}
     for tour in ("atp", "wta"):
@@ -256,7 +273,7 @@ def settle(months):
                     if (-2 <= gap <= 2 or (0 < gap <= 16 and NOW-when(m["t"]) > timedelta(days=5))) and (best is None or abs(gap) < best[0]): best = (abs(gap), "a" if w == ka else "b", sc, p)
             for k in ("r", "sc", "m"): m.pop(k, None)
             if best: verdict(m, best)
-    return info, bad, brains
+    print("names to look up:", lookalikes(months, books)); return info, bad, brains
 
 def verdict(m, best):
     """write a result (gap, winner, score, model chance) onto a match, by FanDuel's rules:
@@ -348,7 +365,8 @@ def football(t0, minutes=25):
 
 MORE = ("pinnacle", "novig.us", "caesars")                  # a look at three games on Dec 28, 2026 showed who carries yardage lines: grades/nfl_more/books.json
 def yardsticks(t0, minutes):
-    """other bookmakers' past NFL yardage lines, to compare FanDuel and DraftKings with (dev/books.py). Newest games first; each call takes about half a minute, so a season fills in over several runs"""
+    """other bookmakers' past NFL yardage lines, to compare FanDuel and DraftKings with (dev/books.py). Newest games first; each call takes about half a minute, so a season fills in over several runs.
+    Not called since Dec 29, 2026: these books didn't improve the chances. To test again, call yardsticks(t0, 45) after football(t0) in main; past prices can still be fetched later"""
     import nfl_lines as L
     try:
         with open(os.path.join(HERE, "football", "state.json"), encoding="utf-8") as h: games = json.load(h)["games"]
@@ -399,9 +417,6 @@ def main():
         try: nfl = football(t0)
         except Stop: raise
         except Exception as e: nfl = 0; print("NFL lines failed:", type(e).__name__, e)
-        try: yardsticks(t0, 45)
-        except Stop: raise
-        except Exception as e: print("Other bookmakers' NFL lines failed:", type(e).__name__, e)
         if nfl: limit = min(limit, 45)                                                      # finish early so the football page gets its numbers soon
         today = NOW.date(); last = ix["latest"] and when(ix["latest"])
         if (not last or NOW-last > timedelta(hours=20)) and ix["calls"] < LIST_BUDGET:       # newest matches, once a day
