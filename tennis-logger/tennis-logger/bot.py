@@ -41,7 +41,7 @@ def get(url, **q):
 def blank(name): return dict(name=name, elo=1500., se=[1500.]*3, n=0, sn=[0]*3, sv=.60, rt=.36, rank=None, pts=None, age=None, ht=None, res=[], last="")
 def surf(s): return {"Clay": 1, "Grass": 2}.get(s, 0)
 
-SAME = {"pyotr nesterov": "petr nesterov", "nikita belozertsev": "nikita bilozertsev"}      # one player, spelled differently by bookmakers and the results site
+SAME = {"pyotr nesterov": "petr nesterov", "nikita belozertsev": "nikita bilozertsev", "laura samsonova": "laura samson", "luis carlos alvarez valdes": "luis carlos alvarez"}      # one player, spelled differently by bookmakers and the results site
 def find(state, name):
     """rating key for a name, allowing for extra or missing middle names; None if unsure"""
     P = state["players"]; k = norm(name); k = SAME.get(k, k)
