@@ -14,7 +14,7 @@ from grade import Stop, call, level, name, prob, quit_, table, verdict
 
 BUDGET = 145                      # this script's monthly share of OddsPapi's 250 free calls: one listing and up to four price calls a day
 HOURS = 30
-TOURS = ("ATP", "WTA", "Challenger", "WTA 125", "Other")
+TOURS = ("ATP", "WTA", "Team", "Challenger", "WTA 125", "Other")
 ALIAS = {"french open": "Clay", "wimbledon": "Grass", "us open": "Hard", "australian open": "Hard", "monte carlo": "Clay", "queen": "Grass", "london": "Grass", "halle": "Grass", "rome": "Clay", "madrid": "Clay", "billie jean": "Hard"}
 F = lambda f: os.path.join(HERE, f)
 def read(f, d):

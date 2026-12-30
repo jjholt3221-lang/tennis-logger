@@ -55,6 +55,8 @@ def level(cat, t):
     c, t = str(cat or "").upper(), str(t or "").upper()
     for k, v in (("UTR", "UTR"), ("ITF", "ITF"), ("CHALLENGER", "Challenger"), ("125", "WTA 125"), ("WTA", "WTA"), ("ATP", "ATP")):
         if k in c: return v
+    if re.search(r"\bSRL\b", t): return "Simulated"                                         # computer-played "matches" under real players' names
+    if any(x in t for x in ("UNITED CUP", "DAVIS CUP", "BILLIE JEAN KING CUP", "LAVER CUP")): return "Team"
     return "ITF" if "ITF" in t else "UTR" if t.startswith("UTR") else "Other"
 
 def fixtures(ix, months, a, b):
@@ -280,7 +282,7 @@ def settle(months):
 def verdict(m, best):
     """write a result (gap, winner, score, model chance) onto a match, by FanDuel's rules:
     void before the first set ends, and on any retirement at ITF and other minor events"""
-    up = best[2].upper(); void = "W/O" in up or "WALKOVER" in up or (("RET" in up or "DEF" in up) and (m["l"] in ("ITF", "UTR", "Other") or not played_a_set(best[2])))
+    up = best[2].upper(); void = "W/O" in up or "WALKOVER" in up or (("RET" in up or "DEF" in up) and (m["l"] in ("ITF", "UTR", "Other", "Team") or not played_a_set(best[2])))
     m["r"] = "v" if void else best[1]; m["sc"] = best[2]
     if best[3] is not None: m["m"] = round(best[3] if best[1] == "a" else 1-best[3], 4)
 
@@ -429,12 +431,12 @@ def main():
         if not os.path.exists(P("probe.json")):
             try: probe(months)
             except Exception as e: print("PrizePicks tennis check failed:", type(e).__name__, e)
-        order = {"ATP": 0, "WTA": 0, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0, 0])
+        order = {"ATP": 0, "WTA": 0, "Team": 1, "Challenger": 1, "WTA 125": 1, "Other": 2, "ITF": 3}; tried = defaultdict(lambda: [0, 0, 0])
         for rows in months.values():
             for m in rows.values():
-                if m["l"] == "Other" and m["e"].upper().startswith("UTR"): m["l"] = "UTR"
+                if m["l"] == "Other": m["l"] = level("", m["e"])                             # sort out matches listed before a group had its own name
                 if m.get("s") in (1, 2): tried[m["l"]][0] += 1; tried[m["l"]][1] += m["s"] == 1; tried[m["l"]][2] += bool(m.get("r"))
-        rare = lambda l: tried[l][0] >= 150 and tried[l][1] < .05*tried[l][0] or tried[l][1] >= 300 and tried[l][2] < .05*tried[l][1]                # FanDuel hardly ever prices this tour, or its official results never turn up: skip it
+        rare = lambda l: l == "Simulated" or tried[l][0] >= 150 and tried[l][1] < .05*tried[l][0] or tried[l][1] >= 300 and tried[l][2] < .05*tried[l][1]                # FanDuel hardly ever prices this tour, or its official results never turn up: skip it
         todo = [(fid, m) for rows in months.values() for fid, m in rows.items() if not m.get("s") and m.get("x", 0) < 3]
         todo.sort(key=lambda x: x[1]["t"], reverse=True); todo.sort(key=lambda x: order.get(x[1]["l"], 4)); done = fails = 0; t = 0
         for fid, m in todo:
