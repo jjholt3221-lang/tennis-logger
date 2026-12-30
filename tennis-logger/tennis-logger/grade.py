@@ -177,7 +177,7 @@ def table(tour):
     for y in range(START.year, NOW.year+1):
         files += [f"{y}.csv", f"{y}_challenger.csv", f"atp_quali/{y}_atp_quali.csv"] if tour == "atp" else [f"{y}_wta.csv"]
     files += ["ongoing_tourneys.csv", "challenger_ongoing_tourneys.csv"] if tour == "atp" else ["wta_ongoing_tourneys.csv"]
-    rows, seen, bad = [], set(), []; fixed = defaultdict(list)
+    rows, seen, bad = [], defaultdict(list), []; fixed = defaultdict(list)
     for f in files:
         try: got = rows_of(get(f"{RES}/{f}")[0])
         except RuntimeError as e: bad.append(str(e)); continue
@@ -185,8 +185,10 @@ def table(tour):
             d = str(r.get("tourney_date") or "").split(".")[0]
             if len(d) != 8 or not d.isdigit() or not (r.get("score") or "").strip() or not r.get("winner_name") or not r.get("loser_name"): continue
             r["_d"] = f"{d[:4]}-{d[4:6]}-{d[6:]}"; k = (r.get("tourney_id"), norm(r["winner_name"]), norm(r["loser_name"]), r.get("round"))
-            if r["_d"] <= st["cutoff"] or k in seen: continue
-            seen.add(k)
+            if r["_d"] <= st["cutoff"]: continue
+            day = date.fromisoformat(r["_d"])
+            if any(abs((day-x).days) < 60 for x in seen[k]): continue                          # the same match in two files. Months apart, it's the next year's event under the same code
+            seen[k].append(day)
             for c in "surface best_of round".split(): r.setdefault(c, "")
             r["_main"] = "challenger" not in f and "quali" not in f; clean(r, fixed); rows.append(r)
     rows.sort(key=lambda r: (r["_d"], ROUND.get(r.get("round"), 5), num(r.get("match_num"), 0)))
