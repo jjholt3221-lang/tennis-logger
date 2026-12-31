@@ -104,7 +104,7 @@ def closing(H):
         if near:
             m = min(near, key=lambda m: abs(when(m["t"])-t)); G = [g if (norm(m["a"]) == norm(h["a"])) == (h["side"] == "a") else 1-g for g in cuts(*m["pc"])]; h["val"] = round(G[0]*h["price"]-1, 4); h["low"] = round(min(G)*h["price"]-1, 4)      # by our usual way, and by the least kind of the four
     def total(v):
-        n = len(v); a = sum(v)/n if n else 0; e = 1.96*(sum((x-a)**2 for x in v)/(n-1)/n)**.5 if n > 1 else None
+        n = len(v); a = sum(v)/n if n else 0; e = (1.96 if n >= 300 else 2.576)*(sum((x-a)**2 for x in v)/(n-1)/n)**.5 if n > 1 else None
         return dict(n=n, val=round(a, 4), lo=None if e is None else round(a-e, 4), hi=None if e is None else round(a+e, 4)) if n else None
     v = [h for h in H if h["book"] == "fanduel" and "val" in h and h.get("r") != "v"]; return dict(missing=sum(h["book"] == "fanduel" and h.get("r") in ("a", "b", "?") and "val" not in h for h in H), low=total([h["low"] for h in v]), all=total([h["val"] for h in v]), strict=total([h["val"] for h in v if h.get("strict") and h["start"] >= "2027"]))
 

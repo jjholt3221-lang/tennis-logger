@@ -269,7 +269,7 @@ def main():
     P = []; at = {}
     for r in fut.itertuples():
         q = dict(id=r.player_id, a=r.player_display_name, pos=r.position, team=r.team, opp=r.opponent_team, home=int(r.home), g=r.game_id, t=iso(r.kick), inj=inj.get((r.player_id, int(r.week))))
-        if not {(r.team, int(r.week)), (r.opponent_team, int(r.week))} & final: q["early"] = 1
+        if (r.team, int(r.week)) not in final: q["early"] = 1
         for k in ("pass", "rush", "rec", "td"):
             v = getattr(r, "p_"+k)
             if v == v: q[k] = round(v, 3 if k == "td" else 1)
@@ -297,11 +297,17 @@ def main():
         q = (b["a"], b["k"], b["book"]); old = best.get(q)
         if old: old["both"] = old.get("both") or (old["side"] == b["side"] and old["how"] != b["how"])
         else: best[q] = b
+    for q in P:                                                                 # where about half of similar past players finished, and how often they had nothing
+        for k in STATS:
+            v = (q.get("best") or {}).get(k, q.get(k))
+            if v: r = sp.ratios(k, v, cur)*v; a, b = np.quantile(r, (.25, .75)); q.setdefault("range", {})[k] = [int(round(max(a, 0))), int(round(b)), round(float(np.mean(r <= 0)), 2)]
     hidden += int(sum(b["edge"] > .2 for b in best.values())); bets = sorted((b for b in best.values() if b["edge"] <= .2), key=lambda b: -b["edge"])       # real edges are small; anything bigger is almost surely bad data
     for b in bets[:20]: b["news"] = news.check(b["a"], "NFL", 6, now=NOW)
     for b in bets:
         q = [b["g"], b["a"], b["k"], b["book"]]
-        if not any(h["q"] == q for h in S["history"]): S["history"].append(dict(q=q, t=b["t"], how=b["how"], side=b["side"], line=b["line"], price=b["price"], seen=b["seen"]))
+        if not any(h["q"] == q for h in S["history"]): S["history"].append(dict(q=q, t=b["t"], how=b["how"], side=b["side"], line=b["line"], price=b["price"], seen=b["seen"], team=b["team"]))
+    for h in S["history"]:                                                      # the live page needs the team, to know who's ahead
+        if not h.get("r") and "team" not in h and (h["q"][0], nm(h["q"][1])) in at: h["team"] = at[h["q"][0], nm(h["q"][1])]["team"]
     R = {}
     for h in S["history"]:
         if h["q"][2] == "td" and h.get("r") == "push": h["r"] = "lost"               # an earlier version called these ties
