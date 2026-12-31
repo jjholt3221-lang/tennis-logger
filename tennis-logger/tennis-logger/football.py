@@ -111,7 +111,7 @@ X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]
 USE = {"pass": X_(*nf.GROUPS), "rush": X_("usage", "health"), "rec": X_("usage", "health"), "td": X_("usage", "health")}      # only the groups that helped on seasons the model hadn't seen
 TREES = {"pass": dict(max_iter=200, max_leaf_nodes=8, min_samples_leaf=60), "rush": dict(max_iter=250, max_leaf_nodes=12, min_samples_leaf=120)}
 def project(d, use=USE):
-    """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; three slightly different ones are averaged"""
+    """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; twelve slightly different ones are averaged, which halves the wobble three left"""
     t = d.season*100+d.week; blocks = [(s*100, (s+1)*100) for s in range(2021, SEASON)]+[(SEASON*100+a, SEASON*100+b) for a, b in ((0, 5), (5, 9), (9, 13), (13, 17), (17, 30))]
     for k, X in use.items():
         ok = role(d, k); out = pd.Series(np.nan, index=d.index)
@@ -119,7 +119,7 @@ def project(d, use=USE):
             tr = ok & (t < a) & (d.future == 0); te = ok & (t >= a) & (t < b)
             if not te.any(): continue
             P = []; X_ = [c for c in X if d.loc[tr, c].nunique() > 1]
-            for seed in (0, 1, 2):
+            for seed in range(12):
                 o = dict(learning_rate=.04, max_features=.4, random_state=seed, **TREES.get(k, TREES["rush"]))
                 if k == "td": P.append(HC(**o).fit(d.loc[tr, X_], d.td[tr]).predict_proba(d.loc[te, X_])[:, 1])
                 else: P.append(np.maximum(HR(loss="absolute_error", **o).fit(d.loc[tr, X_], d[STATS[k][0]][tr]).predict(d.loc[te, X_]), 1))
