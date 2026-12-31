@@ -102,13 +102,13 @@ def frame():
     ys = range(2018, SEASON+1); get = lambda url, n, y: table(f"{NFLV}/{url}", n, y == SEASON)               # older seasons come from the saved copy
     sn = {y: get(f"snap_counts/snap_counts_{y}.csv", f"sn{y}.csv", y) for y in ys}
     S = {y: nf.season(get(f"pbp/play_by_play_{y}.csv.gz", f"pbp{y}.csv.gz", y), sn[y]) for y in ys}
-    out, tag = nf.status({y: get(f"weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y) for y in ys}, {y: get(f"injuries/injuries_{y}.csv", f"in{y}.csv", y) for y in ys}, sn)
+    ro, ij = {y: get(f"weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y) for y in ys}, {y: get(f"injuries/injuries_{y}.csv", f"in{y}.csv", y) for y in ys}; out, tag = nf.status(ro, ij, sn)
     x, book = pl.extras(d, list(ys), {y: os.path.join(CACHE, f"pbp{y}.csv.gz") for y in ys}, {y: S[y]["snap"] for y in ys}, lambda u, n, fresh=False: table(f"{NFLV}/{u}", n, fresh), CACHE)
-    return pd.concat([d, nf.extras(d, g, S, out, tag), x], axis=1), g, book
+    return pd.concat([d, nf.extras(d, g, S, out, tag), nf.work(d, ro, ij), x], axis=1), g, book
 
 def role(d, k): return (d.f_n >= 3) & {"pass": (d.position == "QB") & (d.f_pa >= 15) & (d.f_lpa >= 15), "rush": d.f_ca >= 3, "rec": d.f_tg >= 1.5, "td": (d.f_ca+d.f_tg >= 2)}[k]
 X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]]
-USE = {"pass": X_(*nf.GROUPS), "rush": X_("usage", "health"), "rec": X_("usage", "health"), "td": X_("usage", "health")}      # only the groups that helped on seasons the model hadn't seen
+USE = {"pass": X_(*(n for n in nf.GROUPS if n != "work")), "rush": X_("usage", "health", "work"), "rec": X_("usage", "health", "work"), "td": X_("usage", "health", "work")}      # only the groups that helped on seasons the model hadn't seen
 TREES = {"pass": dict(max_iter=200, max_leaf_nodes=8, min_samples_leaf=60), "rush": dict(max_iter=250, max_leaf_nodes=12, min_samples_leaf=120)}
 def project(d, use=USE):
     """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; twelve slightly different ones are averaged, which halves the wobble three left"""
@@ -260,14 +260,16 @@ def main():
     ch.week(); M = defaultdict(dict); [M[a].__setitem__(b, v.out()) for (a, b), v in T.items()]; skip = ("fd_books" if ch.ours() else "fd_model",)          # suggest from whichever has given the better chances
     bench = {(a, b) for a, v in M.items() for b, x in v.items() if x["n"] >= 50 and x["hi"] < 0}                                                              # stop suggesting what has clearly been losing
     # ---------- coming games ----------
-    fut = now[(now.future == 1) & (now.kick > NOW)]; inj = {}
+    fut = now[(now.future == 1) & (now.kick > NOW)]; inj = {}; final = set()
     try:
         i = pd.read_csv(table(f"{NFLV}/injuries/injuries_{SEASON}.csv", f"in{SEASON}.csv"), low_memory=False); i = i[i.week.notna()]      # every week, since next week's first reports come out before Monday's game
         for r in i.itertuples(): inj[r.gsis_id, int(r.week)] = [r.report_status if isinstance(r.report_status, str) else "", r.report_primary_injury if isinstance(r.report_primary_injury, str) else r.practice_primary_injury if isinstance(r.practice_primary_injury, str) else "", r.practice_status if isinstance(r.practice_status, str) else ""]
+        final = {(t, int(w)) for t, w, a in zip(i.team, i.week, i.report_status) if isinstance(a, str)}                       # teams that have named who's out or questionable
     except Exception: S["notes"].append("The injury report couldn't be read.")
     P = []; at = {}
     for r in fut.itertuples():
         q = dict(id=r.player_id, a=r.player_display_name, pos=r.position, team=r.team, opp=r.opponent_team, home=int(r.home), g=r.game_id, t=iso(r.kick), inj=inj.get((r.player_id, int(r.week))))
+        if not {(r.team, int(r.week)), (r.opponent_team, int(r.week))} & final: q["early"] = 1
         for k in ("pass", "rush", "rec", "td"):
             v = getattr(r, "p_"+k)
             if v == v: q[k] = round(v, 3 if k == "td" else 1)
@@ -284,6 +286,7 @@ def main():
             if not q or (q["inj"] and q["inj"][0] == "Out"): continue
             r = dict(pid=pid, k=k, **v)
             if not agree(r): hidden += 1; continue
+            if k != "td" and r.get("f") and r.get("d"): q.setdefault("apps", {})[k] = [r["f"], r["d"]]                 # FanDuel and DraftKings side by side, for the page
             if any(r.get(z) for z in "fd"):
                 z = ch.best(r, q.get(k), cur)
                 if z is not None: q.setdefault("best", {})[k] = round(z, 3 if k == "td" else 1)

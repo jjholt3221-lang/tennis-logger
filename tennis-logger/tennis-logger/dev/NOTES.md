@@ -23,7 +23,7 @@ Every job saves with `publish.sh`. Pages: picks.html (everything in one place), 
 - Chances start at the bookmaker's own price and move only as far as past results support.
 - Our tennis model is left out of suggestions unless it improves on Pinnacle's price (`brains.mix.earns`).
 - A method stays labelled "paper" until it has 300 or more graded bets and its whole plausible range is above zero. Don't loosen this.
-- Trying many ideas makes one look good by luck. Adopt a change only if its gain is at least twice its margin of error and shows in most weeks or seasons. "No change" is a fine result.
+- Trying many ideas makes one look good by luck. Adopt a change only if its gain is at least twice its margin of error and shows in most weeks or seasons. "No change" is a fine result. Anything picked from several versions must also be confirmed once on seasons or weeks not used to pick it (added Dec 31: a simple-model mix scored 4.5 margins where it was chosen and nothing afterwards).
 
 ## Already tested, no clear help
 Man and zone coverage, play calling, separation and rushing-skill stats; tennis ratings learned from past prices; tennis form against the price; a learned over/under lean per kind of football line (Dec 27, gain only 1.0 times its margin). Routes help touchdowns slightly.
@@ -70,6 +70,13 @@ The replayed record (`methods`) is rebuilt on every run. Most edges sit close to
 - It follows `open` in football.json (suggestions not graded yet, at the first line shown) plus players the owner adds, which are kept only on their device. "Heading for" is yards so far + the line x the share of the game left. Results on it are unofficial and never touch the record.
 - For watching only. It gives no chances and suggests no live bets; that would be a new market.
 
+## Judging the picks in 2027 (fixed Dec 31, 2026; don't move the goalposts)
+The number to watch is closing value: what the price we showed was worth by the later, sharper price. It settles far sooner than wins. All on suggestions really shown, FanDuel, first price shown.
+- Tennis (`move` in suggest.json, picks from Jan 1, 2027): look at 100, 200 and 300 picks, with a 99% range at the first two (the page shows 95%) and 95% at 300. Wholly below zero: tell the owner day-ahead tennis picks don't work. "Promising" needs the usual way above zero and the strictest way's average (`low`) above zero. Mention picks with no closing price (`missing`). `strict` holds picks where four ways of removing Pinnacle's cut all show 1% or more and the edge is under 10%.
+- Football (`move` in football.json): picks first shown before Dec 31, 2026 stand at -4.7%, range -6.0% to -3.4%, 16 games. Give the picks since then one look at 30 games or after the Super Bowl. Wholly below zero: suggest dropping football picks and keeping projections and the app comparison. Under 30 games is "not enough", and a range that includes zero isn't a pass.
+- The real-money label needs the 300-bet rule and closing value above zero.
+- Watch items, judged once after the 2027 season, 75 minutes before kickoff: PrizePicks lines more than 3 yards from the FanDuel/DraftKings average (150+ lines, range wholly above 57.7%); FanDuel's side when it's 2+ yards from DraftKings (range wholly above zero); past workload with a similar set of teammates (must beat the same averages ignoring teammates by two margins). Too few lines means "unknown".
+
 ## Testing
 `python3 dev/replay.py` replays the football season without using odds calls. `python3 dev/timing.py` compares betting a day, six hours, 75 minutes and 5 minutes before kickoff. `python3 dev/books.py` tests which books' lines help, and betting at DraftKings. `dev/pace.py` tests in-game pace against the final yardage. For tennis, `grade.summary()` can be rerun on the saved `grades/2026-*.json`.
 
@@ -102,3 +109,19 @@ The replayed record (`methods`) is rebuilt on every run. Most edges sit close to
   3. Replayed record with both: other-books method 81 bets at +12% to 68 at +15%; with our projection added, 97 at +8% to 224 at -5% (not used for suggestions). "Typical miss" now counts players who finished with nothing, so it isn't comparable with earlier notes. Suggestions already shown weren't touched.
   4. LOOKED AT, no change: the tennis model is less accurate than Pinnacle on every tour (log loss, ATP 0.608 v 0.599, WTA 0.618 v 0.590, Challenger 0.636 v 0.613), so leaving it out is right. Pinnacle's chances matched results in every band. The tennis headline record counts every edge above zero, while suggestions need 1%: 186 bets under 1% returned -5%, 140 at 1% or more +20% (range -2% to +43%). Left alone on purpose, since switching after seeing that would flatter the record.
   5. CHANGED projections to average 12 models instead of 3. On 2021-2026, misses shrink by 0.03% to 0.04%, tiny but in 6 of 6 seasons for all four stats, and the chance difference between two copies falls from about 5% to 2.5% (rushing, receiving) and 4% to 2% (touchdowns). It should make picks near the cutoff steadier. Before this, the same replay gave the projection method 224 bets at -5% on one computer and 250 at +8% on another, a good reminder that those records are mostly noise.
+- 2026-12-31 (asked for by the owner: a 10-message discussion with a second Claude acting as skeptic; margins are 1 standard error, by game). Results it reported were run by it; those marked * were also reproduced separately.
+  ADDED
+  1. * Workload share (`work` in nfl_features.py): a back's share of recent carries, and a receiver's share of targets, among teammates who can play by the final injury report. 2021-2026: rushing misses 1.47% smaller (6.2 margins, 6 of 6 seasons), touchdowns 0.35% (5.0, 5 of 6), receiving 0.31% (6.5, 5 of 6; only 0.17% in 2025-2026). On this season's lines: 1.10% (1.6), 0.44% (2.6), 0.39% (3.1). FanDuel's line is still 5.8% better on rushing and 1.8% on receiving, so it's no betting edge. Before the injury report it's 1.56% worse for backs whose teammates' status is about to change, so football.html says when a game's final report isn't in. It counts whoever took a snap as available; only 9 cases in nine seasons were listed out for the week they played.
+  2. App comparison on football.html. This season the better of FanDuel and DraftKings cut the loss on a blind yardage bet from 6.0% to 3.9%, or 4.5% with prices six hours old. A saving, not an edge.
+  3. Closing value for tennis suggestions really shown (`closing` in suggest.py), from Pinnacle's closing price that grade.py already saves. No extra calls.
+  4. A plain statement of why PrizePicks is empty, and a week 18 warning about rested starters.
+  TESTED, NO CHANGE
+  - Tennis, FanDuel over Pinnacle's fair price by 1% or more, 2 hours ahead: 140 bets, +20.4% +/- 11.8, but closing value only +2.1% +/- 0.3 for edges of 1-10%, and +1.0% by the least kind way of removing the cut. Without the 3 best winners +9.7% +/- 9.9; profit came from underdogs. The other three ways returned +4.0%, -1.0% and -4.9% on their own bets. So a real edge of 1-2% is plausible, +20% isn't. Suggestions are made up to 30 hours ahead, where the value is unknown.
+  - * Correcting our projection by a player's past gap to the line: projections improve (receiving 0.69%, 2.1 margins), best guess doesn't. It copies the bookmaker.
+  - * Pulling the best guess toward our projection only when proven: -0.01% (-0.1 margins). Left as is.
+  - Mixing in a simple regression: chosen on 2021-2024, gone or negative on 2025-2026. Quarterback quality for receivers, line and defense for backs, recent role change: under 1 margin. Time since last game and a new team: 0.1% to 0.2%, not visible on lines.
+  - Our projection in touchdown prices, now with share: +0.02% (0.2). Closed. If touchdown picks ever return, cap the price at 10.
+  - PrizePicks by size of gap: 51.3% overall; over 3 yards 58.9% +/- 4.1 on 151 lines, from about 64 cuts. It closes half its gap by kickoff, but most gaps are a yard or less.
+  - FanDuel's side when 2+ yards from DraftKings: +8.5% in weeks 1-8, -1.2% in weeks 9-16. Betting both sides of a gap: break-even at best.
+  - FanDuel's line does drift about 4% of the way toward our receiving projection in the last day: real but far too small to bet.
+  KNOWN LIMIT: injury counts (`x_out_*`, `x_ol_out`, `x_db_out`) include game-day scratches for past games, which the live job can't see, so the backtest flatters rushing by about 0.1%.

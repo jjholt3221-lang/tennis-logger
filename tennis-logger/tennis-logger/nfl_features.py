@@ -8,7 +8,7 @@ PBP = "game_id season week posteam defteam play_type pass_attempt rush_attempt s
 GROUPS = dict(
     usage="snap snapl tshare ashare adot cshare".split(), redzone="rzt ezt in10 in5 glshare teamrz".split(), defense="depa_p depa_r dpress dvs_pos dvs_ypt".split(),
     pace="plays oplays secs osecs npass onpass proe".split(), weather="wind cold dome".split(),
-    health="q dnp lim missed out_t out_c back_t back_c ol_out db_out".split(), qb="qb_ypa qb_epa qb_new press_allowed".split())
+    health="q dnp lim missed out_t out_c back_t back_c ol_out db_out".split(), qb="qb_ypa qb_epa qb_new press_allowed".split(), work="w_share w_rank w_rest w_top w_n".split())
 # the same player under another name at a bookmaker or in the snap counts -> the name used in the stats (all squeezed the way nm() does)
 SAME = dict(cameronward="camward", cameronskattebo="camskattebo", chigoziemokonkwo="chigokonkwo", chigoziemokonokwo="chigokonkwo", zonovanknight="bamknight", jacorymerritt="jacorycroskeymerritt", reginaldvirgil="reggievirgil",
             benjaminyurosek="benyurosek", jamarionmiller="jammiller", kennethgainwell="kennygainwell", gabrieldavis="gabedavis", michaelwoods="mikewoods", dwayneeskridge="deeeskridge", olabisijohnson="bisijohnson", benwatson="benjaminwatson", jodyfortson="josephfortson")
@@ -57,6 +57,35 @@ def status(paths_roster, paths_inj, paths_snap):
         for i in [i for i in v if (y, w, t, name.get(i)) in played]: del v[i]
     return out, tag
 
+def work(d, paths_roster, paths_inj):
+    """each back's share of recent carries, and each receiver's share of recent targets, among the teammates who can play. "Can play" is what's known by the final injury report: on the roster and not listed out or doubtful. Game-day scratches aren't used, since the live job can't see them.
+    Anyone hurt during a game may be listed as out for that same week, so whoever took a snap counts as available"""
+    took = set(zip(d.season[d.future == 0], d.week[d.future == 0], d.player_id[d.future == 0])); out = set(); squad = defaultdict(set); H = defaultdict(list); last = {}; R = np.full((len(d), 5), np.nan); pos = d.drop_duplicates("player_id", keep="last").set_index("player_id").position.to_dict()
+    for y, p in paths_inj.items():
+        r = pd.read_csv(p, usecols=["week", "gsis_id", "report_status"], low_memory=False); out |= {(y, w, i) for w, i, a in zip(r.week, r.gsis_id, r.report_status) if a in ("Out", "Doubtful")}
+    for y, p in paths_roster.items():
+        r = pd.read_csv(p, usecols=["week", "team", "status", "gsis_id"], low_memory=False).dropna(subset=["gsis_id"])
+        for w, t, a, i in zip(r.week, r.team, r.status, r.gsis_id):
+            if a in ("ACT", "INA") or (y, w, i) in took: squad[y, w, t].add(i)
+    out -= took; new = d[d.future == 1]
+    for s, w, t in new[["season", "week", "team"]].drop_duplicates().itertuples(index=False):                # the coming week's roster can come out late: use the newest one until it does
+        if not squad.get((s, w, t)): squad[s, w, t] = set(squad.get((s, max((b for a, b, c in squad if a == s and c == t and b < w), default=0), t), ())); print("no roster yet for", t, "week", w)
+    def recent(i, k, t):
+        v = H[i][-12:]
+        if not v or t-last[i] > 104: return 0.                                                                 # hasn't played since before last season
+        a = [.5**((len(v)-1-j)/4) for j in range(len(v))]; return sum(x*y[k] for x, y in zip(a, v))/(sum(a)+.5)
+    for (s, w), ix in d.groupby(["season", "week"], sort=True).indices.items():
+        X = d.iloc[ix]; t = s*100+w; seen = {}
+        for j, i, p, tm in zip(ix, X.player_id, X.position, X.team):
+            if p == "QB": continue
+            k, group = (0, ("RB", "FB")) if p in ("RB", "FB") else (1, ("WR", "TE"))
+            if (tm, k) not in seen: seen[tm, k] = {q: recent(q, k, t) for q in squad.get((s, w, tm), ()) if pos.get(q) in group and (s, w, q) not in out}
+            G = seen[tm, k]; me = G.get(i, recent(i, k, t)); o = [v for q, v in G.items() if q != i]
+            if G: R[j] = [me/(me+sum(o)+.5), 1+sum(v > me for v in o), sum(o), max(o, default=0), sum(v > 2 for v in o)]
+        for i, c, g, f in zip(X.player_id, X.carries, X.targets, X.future):
+            if not f: H[i].append((c, g)); last[i] = t
+    return pd.DataFrame(R, columns=["x_"+c for c in GROUPS["work"]], index=d.index)
+
 def extras(d, g, S, out, tag, wind=None):
     """one row of context per row of d (sorted by season and week)"""
     pl = {}; snap = {}; qb = {}; team = {}
@@ -65,7 +94,7 @@ def extras(d, g, S, out, tag, wind=None):
         for a, b, c, e in s["snap"].itertuples(index=False): snap[a, b, c] = e
         for r in s["qb"].itertuples(): qb[r.game_id, r.id] = r
         for r in s["team"].itertuples(): team[r.game_id, r.posteam] = r
-    G = {r.game_id: r for r in g.itertuples()}; P = defaultdict(list); T = defaultdict(list); D = defaultdict(list); Q = defaultdict(list); last = {}; games = defaultdict(list); cols = [c for v in GROUPS.values() for c in v]; rows = np.full((len(d), len(cols)), np.nan)
+    G = {r.game_id: r for r in g.itertuples()}; P = defaultdict(list); T = defaultdict(list); D = defaultdict(list); Q = defaultdict(list); last = {}; games = defaultdict(list); cols = [c for g_, v in GROUPS.items() if g_ != "work" for c in v]; rows = np.full((len(d), len(cols)), np.nan)
     names = d.player_display_name.map(nm).values; f = lambda v, h, k, p: ew(v, h, k, p) if v else p
     ok = lambda x, p: x if x == x and x is not None else p
     for (s, w), idx in d.groupby(["season", "week"], sort=True).indices.items():

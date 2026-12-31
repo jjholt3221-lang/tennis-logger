@@ -81,6 +81,33 @@ def judge(m, mix, ours=False):
         if e[i] >= .01: out.append(("pinnacle", "atpinnacle", False, i, e[i], (h, 1-h)[i], p))
     return [dict(book=b, why=w, both=both, side="ab"[i], edge=round(e, 4), chance=round(c, 4), price=pr[i], least=round(1/c, 4)) for b, w, both, i, e, c, pr in out]
 
+def cuts(x, y):
+    """the first player's fair chance under four ways of taking out the bookmaker's cut: power (ours), proportional, Shin and odds ratio"""
+    a, b = 1/x, 1/y; t = a+b; out = [fair(x, y), a/t]
+    def solve(f, lo, hi):
+        for _ in range(60):
+            m = (lo+hi)/2
+            if f(m) > 1: lo = m
+            else: hi = m
+        return lo
+    shin = lambda q, z: ((z*z+4*(1-z)*q*q/t)**.5-z)/(2*(1-z)); z = solve(lambda z: shin(a, z)+shin(b, z), 0., .5); out.append(shin(a, z))
+    odd = lambda q, c: q/(c+q-c*q); c = solve(lambda c: odd(a, c)+odd(b, c), .5, 5.); out.append(odd(a, c)); return out
+
+def closing(H):
+    """what each suggestion's price was worth by Pinnacle's fair price at the start, from grade.py's saved history. Worked out once, then kept. An early sign of whether the bets are any good, far steadier than wins"""
+    want = [h for h in H if "val" not in h and when(h["start"]) < NOW]; months = {}
+    for h in want:
+        t = when(h["start"]); pair = {norm(h["a"]), norm(h["b"])}; near = []
+        for f in {(t+timedelta(days=x)).strftime("%Y-%m") for x in (-2, 0, 2)}:
+            if f not in months: months[f] = [m for m in read(f"grades/{f}.json", {}).values() if m.get("pc")]
+            near += [m for m in months[f] if {norm(m["a"]), norm(m["b"])} == pair and abs(when(m["t"])-t) < timedelta(days=2)]
+        if near:
+            m = min(near, key=lambda m: abs(when(m["t"])-t)); G = [g if (norm(m["a"]) == norm(h["a"])) == (h["side"] == "a") else 1-g for g in cuts(*m["pc"])]; h["val"] = round(G[0]*h["price"]-1, 4); h["low"] = round(min(G)*h["price"]-1, 4)      # by our usual way, and by the least kind of the four
+    def total(v):
+        n = len(v); a = sum(v)/n if n else 0; e = 1.96*(sum((x-a)**2 for x in v)/(n-1)/n)**.5 if n > 1 else None
+        return dict(n=n, val=round(a, 4), lo=None if e is None else round(a-e, 4), hi=None if e is None else round(a+e, 4)) if n else None
+    v = [h for h in H if h["book"] == "fanduel" and "val" in h and h.get("r") != "v"]; return dict(missing=sum(h["book"] == "fanduel" and h.get("r") in ("a", "b", "?") and "val" not in h for h in H), low=total([h["low"] for h in v]), all=total([h["val"] for h in v]), strict=total([h["val"] for h in v if h.get("strict") and h["start"] >= "2027"]))
+
 def main():
     S = read("suggest.json", dict(calls=0, month="", snap=[], snapped=None, history=[])); S["notes"] = []; ok = True
     if S["month"] != NOW.strftime("%Y-%m"): S["month"] = NOW.strftime("%Y-%m"); S["calls"] = 0
@@ -116,7 +143,7 @@ def main():
         for j in J:
             S["bets"].append(dict(base, **j))
             if not any(h["k"] == k and h["book"] == j["book"] and abs((when(h["start"])-when(m["start"])).total_seconds()) < 4*86400 for h in S["history"]):
-                S["history"].append(dict(k=k, a=m["a"], b=m["b"], l=m["l"], e=m["e"], start=m["start"], t=m["t"], **{x: j[x] for x in ("book", "why", "side", "price", "edge")}))
+                S["history"].append(dict(k=k, a=m["a"], b=m["b"], l=m["l"], e=m["e"], start=m["start"], t=m["t"], **{x: j[x] for x in ("book", "why", "side", "price", "edge")}, **({"strict": True} if j["book"] == "fanduel" and m.get("p") and j["edge"] < .1 and all((q if j["side"] == "a" else 1-q)*j["price"]-1 >= .01 for q in cuts(*m["p"])) else {})))
     look = {}
     for b in S["bets"]:                                                             # recent injury and withdrawal headlines for both players
         for n in (b["a"], b["b"]):
@@ -137,7 +164,7 @@ def main():
     S["history"] = S["history"][-3000:]; R = {}
     for b in ("fanduel", "pinnacle"):
         t = grade.Tally(); [t.add(h["price"]-1 if h["r"] == h["side"] else -1) for h in S["history"] if h["book"] == b and h.get("r") in ("a", "b")]; R[b] = t.out() if t.n else None
-    S["record"] = R; S["updated"] = iso(NOW)
+    S["record"] = R; S["move"] = closing(S["history"]); S["updated"] = iso(NOW)
     with open(F("suggest.json.tmp"), "w", encoding="utf-8") as h: json.dump(S, h, ensure_ascii=False, separators=(",", ":"))
     os.replace(F("suggest.json.tmp"), F("suggest.json")); print(S["checked"], "matches checked,", len(S["bets"]), "possible bets"); [print("problem:", n) for n in S["notes"]]
     return 0 if ok else 1
