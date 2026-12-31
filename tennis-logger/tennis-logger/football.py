@@ -53,10 +53,23 @@ FEATS = "pa ca tg ypa ypc ypt lpa lca ltg tdr n dpy dry dpa dra dtd tpa tra home
 def ew(v, half, k, prior):
     v = v[-30:]; w = [.5**((len(v)-1-i)/half) for i in range(len(v))]; return (sum(a*b for a, b in zip(v, w))+k*prior)/(sum(w)+k)
 
+def quiet(d):
+    """games where a player took an offensive snap but had no pass, carry or target. The stats leave these out, about one player-game in eight, so without them his averages count only the games he was involved in"""
+    ids = {}; out = []; done = set(zip(d.game_id, d.player_id)); games = set(d.game_id); who = d.drop_duplicates("player_id", keep="last").set_index("player_id")[["player_display_name", "position"]].to_dict("index"); ys = range(2018, SEASON+1)
+    for y in ys:
+        r = pd.read_csv(table(f"{NFLV}/weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y == SEASON), usecols=["gsis_id", "pfr_id"], low_memory=False).dropna().drop_duplicates(); ids.update(zip(r.pfr_id, r.gsis_id))
+    for y in ys:
+        s = pd.read_csv(table(f"{NFLV}/snap_counts/snap_counts_{y}.csv", f"sn{y}.csv", y == SEASON), low_memory=False)
+        for r in s[(s.offense_snaps > 0) & s.game_id.isin(games)].itertuples():
+            i = ids.get(r.pfr_player_id)
+            if i in who and (r.game_id, i) not in done: done.add((r.game_id, i)); out.append(dict(who[i], player_id=i, season=y, week=r.week, game_id=r.game_id, team=r.team, opponent_team=r.opponent, td=0., **{c: 0 for c in COLS[8:]}))
+    return pd.DataFrame(out)
+
 def frame():
     """every player-game since 2018 plus the coming week's, each described only by what came before it"""
     d = pd.concat([pd.read_csv(table(f"{NFLV}/stats_player/stats_player_week_{y}.csv", f"p{y}.csv", y == SEASON), usecols=COLS, low_memory=False) for y in range(2018, SEASON+1)])
     d["position"] = d.player_id.map(nf.PLAYS_AS).fillna(d.position); d = d[d.position.isin(list(PRIOR))].copy(); d["position"] = d.position.astype(str); z = COLS[8:]; d[z] = d[z].fillna(0); d["td"] = ((d.rushing_tds+d.receiving_tds+d.special_teams_tds) > 0)*1.
+    d = pd.concat([d, quiet(d)], ignore_index=True)
     g = pd.read_csv(table(GAMES, "games.csv"), low_memory=False); g = g[g.season >= 2018]
     g["kick"] = [datetime.fromisoformat(f"{a}T{b if isinstance(b, str) else '13:00'}").replace(tzinfo=ET).astimezone(timezone.utc) for a, b in zip(g.gameday, g.gametime)]
     todo = g[(g.season == SEASON) & (g.kick > NOW-timedelta(hours=5)) & (g.kick < NOW+timedelta(days=7)) & ~g.game_id.isin(set(d.game_id))]

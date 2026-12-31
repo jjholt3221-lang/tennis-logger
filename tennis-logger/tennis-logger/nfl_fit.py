@@ -37,7 +37,8 @@ class Chances:
         return out
     def chance(s, what, part): return sg(part[0]+sum(a*b for a, b in zip(part[1], s.b[what]))) if what in s.b else None
     def middle(s, r, now):
-        im = [math.log(v) for q, v in s.implied(r, now, False).items() if q in "fd"]; return sum(im)/len(im) if im else None
+        """the sportsbooks' yardage lines, averaged. Correcting each line for its price first made the guess slightly worse"""
+        v = [r[q][0] for q in "fd" if r.get(q)]; return math.log(sum(v)/len(v)) if v else None
     def best(s, r, proj, now):
         """best guess: the sportsbooks' number, moved toward ours only as far as has helped for this stat"""
         if r["k"] == "td": p = s.parts(r, proj, now).get("td"); return p and s.chance("td", p)
