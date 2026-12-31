@@ -34,8 +34,14 @@ def now_price(book):
         v.append(x["price"])
     return v if .97 < 1/v[0]+1/v[1] < 1.35 else None
 
+def size(calls, now=NOW):
+    """how many tournaments today's odds may cover. Up to 10 cost 5 calls, up to 5 cost 3; 10 only while every later day of the month can still have its 3; 0 when the share is used up"""
+    left = ((now.replace(day=1)+timedelta(days=32)).replace(day=1)-timedelta(days=1)).day-now.day
+    return 10 if calls+5+3*left <= BUDGET else 5 if calls+3 <= BUDGET else 0
+
 def snapshot(S):
     """once a day: upcoming matches on the bigger tours with both books' prices"""
+    most = size(S["calls"])
     ac = call("account") or {}; have = {b for s in ac.get("subscriptions", []) if s.get("is_active", True) for b in (s.get("bookmakers") or {})}
     pin = next((x for x in ("pinnacle", "pinnacle+30", "pinnacle+5", "ps3838", "pin88") if x in have), "pinnacle+30")
     got = call("fixtures", sportId=12, statusId=0, **{"from": iso(NOW), "to": iso(NOW+timedelta(hours=HOURS))}) or []; S["calls"] += 1; M = {}; T = defaultdict(list)
@@ -43,7 +49,7 @@ def snapshot(S):
         a, b, l = name(f.get("participant1Name")), name(f.get("participant2Name")), level(f.get("categoryName"), f.get("tournamentName"))
         if not a or not b or "/" in a+b or l not in TOURS or not f.get("startTime"): continue
         M[f["fixtureId"]] = dict(a=a, b=b, l=l, e=f.get("tournamentName") or "", start=iso(when(f["startTime"])), t=iso(NOW)); T[f.get("tournamentId")].append(f["fixtureId"])
-    ids = sorted(T, key=lambda t: (TOURS.index(M[T[t][0]]["l"]), -len(T[t])))[:10]
+    ids = sorted(T, key=lambda t: (TOURS.index(M[T[t][0]]["l"]), -len(T[t])))[:most]
     for i in range(0, len(ids), 5):
         for slot, slug in (("f", "fanduel"), ("p", pin)):
             time.sleep(1.1); d = call("odds-by-tournaments", tournamentIds=",".join(map(str, ids[i:i+5])), bookmaker=slug); S["calls"] += 1
@@ -80,7 +86,7 @@ def main():
     if S["month"] != NOW.strftime("%Y-%m"): S["month"] = NOW.strftime("%Y-%m"); S["calls"] = 0
     try:
         last = S.get("snapped") and when(S["snapped"]); due = not last or (NOW-last > timedelta(hours=20) and NOW.hour >= 12) or NOW-last > timedelta(hours=30)
-        if due and S["calls"]+5 <= BUDGET:
+        if due and size(S["calls"]):
             if not grade.KEY: raise Stop("No ODDSPAPI_KEY yet, so only the biggest men's events are checked.")
             snapshot(S)
     except (Stop, RuntimeError) as e:
