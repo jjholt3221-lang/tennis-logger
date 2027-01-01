@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
-import grade, news, nfl_features as nf, nfl_plays as pl
+import grade, news, nfl_features as nf, nfl_habits as nh, nfl_plays as pl
 from nfl_fit import EDGE, Chances, moves
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
@@ -374,6 +374,12 @@ def main():
     write("football/state.json", S)
     try: write("players.json", dict(updated=iso(NOW), p=players(d, P, inj, use)))
     except Exception as e: print("player view failed:", type(e).__name__, e)                 # extra detail only: never let it stop the page
+    try:
+        r = pd.read_csv(os.path.join(CACHE, f"ro{SEASON}.csv"), low_memory=False); r = r[(r.week == r.week.max()) & r.status.isin(["ACT", "INA"]) & r.gsis_id.notna()]; squad = set(zip(r.team, r.gsis_id)); wk = {t: int(w) for t, w in zip(fut.team, fut.week)}
+        who = {**dict(zip(d.player_id, d.player_display_name)), **dict(zip(r.gsis_id, r.full_name))}; ys = (SEASON-1, SEASON)
+        write("habits.json", dict(updated=iso(NOW), t=nh.habits(nh.load([os.path.join(CACHE, f"pbp{y}.csv.gz") for y in ys], [os.path.join(CACHE, f"ftn{y}.csv") for y in ys]), sorted(wk), dict(zip(d.player_id, d.position)), who,
+            lambda t, i: (t, i) in squad and (inj.get((i, wk.get(t))) or [""])[0] not in ("Out", "Doubtful"), SEASON)))
+    except Exception as e: print("team habits failed:", type(e).__name__, e)
     write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, move=moves(S["history"]), bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], open=[h for h in S["history"] if not h.get("r")][-60:], recent=done[-40:], same=nf.SAME, notes=S["notes"]))
     print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); print("names to look up:", {k: v for k, v in lost.items() if v}); [print("problem:", x) for x in S["notes"]]
