@@ -86,8 +86,8 @@ def work(d, paths_roster, paths_inj):
             if not f: H[i].append((c, g)); last[i] = t
     return pd.DataFrame(R, columns=["x_"+c for c in GROUPS["work"]], index=d.index)
 
-def extras(d, g, S, out, tag, wind=None):
-    """one row of context per row of d (sorted by season and week)"""
+def extras(d, g, S, out, tag, sky=None):
+    """one row of context per row of d (sorted by season and week). sky: {game id: [wind, temperature, ...]} as forecast before kickoff, used ahead of the recorded weather"""
     pl = {}; snap = {}; qb = {}; team = {}
     for s in S.values():
         for r in s["pl"].itertuples(): pl[r.game_id, r.id] = r
@@ -118,7 +118,7 @@ def extras(d, g, S, out, tag, wind=None):
             ctx[t] = [ot, oc, bt, bc, sum(p in ("T", "G", "C", "OL", "OT", "OG") for p in pos), sum(p in ("CB", "S", "DB", "FS", "SS") for p in pos), (sum(a[1] for a in z)+120*6.4)/(att+120), (sum(a[2] for a in z)-120*.02)/(att+120), 1.*(starter != lastqb)]
         for j, r, n in zip(idx, X.itertuples(), names[idx]):
             h = P[r.player_id]; t, o = r.team, r.opponent_team; c = ctx[t]; co = ctx.get(o, [0]*9); m = G.get(r.game_id); th, dh, oh = T[t], D[o], T[o]; e = tag.get((s, int(w), r.player_id), [0., 0., 0.]); tg = sum(z[7] for z in h[-16:])
-            roof = m.roof if m is not None and isinstance(m.roof, str) else "outdoors"; inside = roof in ("dome", "closed"); wd = 0. if inside else ok(getattr(m, "wind", np.nan), (wind or {}).get(r.game_id, np.nan)); tp = 70. if inside else ok(getattr(m, "temp", np.nan), np.nan)
+            roof = m.roof if m is not None and isinstance(m.roof, str) else "outdoors"; inside = roof in ("dome", "closed"); fc = (sky or {}).get(r.game_id) or [None, None]; wd = 0. if inside else ok(fc[0], getattr(m, "wind", np.nan)); tp = 70. if inside else ok(fc[1], getattr(m, "temp", np.nan))
             v = [f([z[0] for z in h], 4, .5, .3), h[-1][0] if h else np.nan, f([z[1] for z in h], 4, 1, .05), f([z[9] for z in h], 4, 1, .05), sum(z[10] for z in h[-16:])/tg if tg >= 5 else 0., f([z[2] for z in h], 4, 1, .05),
                  f([z[3] for z in h], 8, 2, .3), f([z[4] for z in h], 8, 2, .15), f([z[5] for z in h], 8, 2, .1), f([z[6] for z in h], 8, 2, .05), f([z[11] for z in h if z[11] == z[11]], 8, 2, .05), f([z.rz for z in th], 8, 3, 9),
                  f([ok(z.epa_p, 0) for z in dh], 8, 3, 0), f([ok(z.epa_r, 0) for z in dh], 8, 3, -.05), f([ok(z.press, .2) for z in dh], 8, 3, .2), f(D[o, "y", r.position], 8, 3, {"WR": 150, "TE": 50, "RB": 40}.get(r.position, 5)), (sum(D[o, "y", r.position][-10:])+60*7.2)/(sum(D[o, "t", r.position][-10:])+60),

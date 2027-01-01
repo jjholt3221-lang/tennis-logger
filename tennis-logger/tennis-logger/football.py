@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HC, HistGradientBoostingRegressor as HR
-import grade, news, nfl_features as nf, nfl_habits as nh, nfl_plays as pl
+import grade, news, nfl_features as nf, nfl_habits as nh, nfl_plays as pl, nfl_weather as nw
 from nfl_fit import EDGE, Chances, moves
 from bot import HERE, NOW, fair, iso, num, when
 from grade import Stop, Tally, call
@@ -103,8 +103,11 @@ def frame():
     sn = {y: get(f"snap_counts/snap_counts_{y}.csv", f"sn{y}.csv", y) for y in ys}
     S = {y: nf.season(get(f"pbp/play_by_play_{y}.csv.gz", f"pbp{y}.csv.gz", y), sn[y]) for y in ys}
     ro, ij = {y: get(f"weekly_rosters/roster_weekly_{y}.csv", f"ro{y}.csv", y) for y in ys}, {y: get(f"injuries/injuries_{y}.csv", f"in{y}.csv", y) for y in ys}; out, tag = nf.status(ro, ij, sn)
+    sky = read("football/weather.json", {})
+    try: write("football/weather.json", nw.update(g, sky, NOW))
+    except Exception as e: print("weather forecast failed:", type(e).__name__, e)            # a help, not a need: without it the projection is made as before
     x, book = pl.extras(d, list(ys), {y: os.path.join(CACHE, f"pbp{y}.csv.gz") for y in ys}, {y: S[y]["snap"] for y in ys}, lambda u, n, fresh=False: table(f"{NFLV}/{u}", n, fresh), CACHE)
-    return pd.concat([d, nf.extras(d, g, S, out, tag), nf.work(d, ro, ij), x], axis=1), g, book
+    return pd.concat([d, nf.extras(d, g, S, out, tag, sky), nf.work(d, ro, ij), x], axis=1), g, book
 
 def role(d, k): return (d.f_n >= 3) & {"pass": (d.position == "QB") & (d.f_pa >= 15) & (d.f_lpa >= 15), "rush": d.f_ca >= 3, "rec": d.f_tg >= 1.5, "td": (d.f_ca+d.f_tg >= 2)}[k]
 X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]]
