@@ -47,7 +47,7 @@ def table(url, name, fresh=True):
     return p
 
 # ---------- projections ----------
-COLS = "player_id player_display_name position season week game_id team opponent_team attempts passing_yards carries rushing_yards rushing_tds targets receiving_yards receiving_tds special_teams_tds".split()
+COLS = "player_id player_display_name position season week game_id team opponent_team attempts passing_yards carries rushing_yards rushing_tds targets receiving_yards receiving_tds special_teams_tds receptions".split()
 PRIOR = {"QB": (32, 4, 0, 7.0, 4.8, 6, .2), "RB": (0, 8, 2, 7, 4.3, 5.8, .3), "WR": (0, .2, 4, 7, 5, 8, .22), "TE": (0, 0, 3, 7, 4, 7.2, .17), "FB": (0, 1, 1, 7, 4, 6, .15)}
 FEATS = "pa ca tg ypa ypc ypt lpa lca ltg tdr n dpy dry dpa dra dtd tpa tra home sp imp tot pos wk".split()
 def ew(v, half, k, prior):
@@ -110,6 +110,26 @@ def role(d, k): return (d.f_n >= 3) & {"pass": (d.position == "QB") & (d.f_pa >=
 X_ = lambda *g: ["f_"+f for f in FEATS]+["x_"+c for n in g for c in nf.GROUPS[n]]
 USE = {"pass": X_(*(n for n in nf.GROUPS if n != "work")), "rush": X_("usage", "health", "work"), "rec": X_("usage", "health", "work"), "td": X_("usage", "health", "work")}      # only the groups that helped on seasons the model hadn't seen
 TREES = {"pass": dict(max_iter=200, max_leaf_nodes=8, min_samples_leaf=60), "rush": dict(max_iter=250, max_leaf_nodes=12, min_samples_leaf=120)}
+# what the "why" line may mention: group -> (inputs, what they're swapped for, stats it was checked on, words when it pushes up, words when it pushes down)
+WHY = dict(share=(["x_"+c for c in nf.GROUPS["work"]]+["x_out_t", "x_out_c", "x_back_t", "x_back_c"], "usual", ("rush", "rec"), "he should get a bigger share of the {} than usual", "he should get a smaller share of the {} than usual"),
+           last=(["f_lpa", "f_lca", "f_ltg", "x_snapl"], "usual", ("rush", "rec"), "he was used more in his last game", "he was used less in his last game"),
+           hurt=(["x_q", "x_dnp", "x_lim", "x_missed"], "healthy", ("rush", "rec"), None, ""),
+           defense=(["f_dpy", "f_dry", "f_dpa", "f_dra", "f_dtd"], "typical", ("rush",), "this defense has been a bit easier to run on", "this defense has been a bit harder to run on"))
+def reasons(k, full, Q, models, d, typical):
+    """why a coming projection is higher or lower: put each group of inputs back to normal and see how far the number moves. At most two, and only moves of 8% and 2 yards or more"""
+    usual = d[d.player_id.isin(set(d.player_id[Q.index]))].groupby("player_id"); out = {i: [] for i in Q.index}
+    for g, (cols, to, stats, up, down) in WHY.items():
+        if k not in stats: continue
+        R = Q.copy(); cols = [c for c in cols if c in R]
+        for c in cols: R[c] = 0. if to == "healthy" else typical[c] if to == "typical" else usual[c].transform(lambda v: v.shift(1).rolling(8, min_periods=3).median()).reindex(Q.index).fillna(Q[c])
+        p = np.mean([np.maximum(m.predict(R), 1) for m in models], axis=0); key = dict(share="x_w_share", last="f_lca" if k == "rush" else "f_ltg", defense="f_dry").get(g)      # the input the words are about: it has to have moved the same way
+        for i, a, b in zip(Q.index, full, p):
+            say = up if a > b else down
+            if key and not (Q.at[i, key]-R.at[i, key])*(a-b) > 0: continue
+            if g == "hurt": say = "he's on the injury report" if Q.loc[i, ["x_q", "x_dnp", "x_lim"]].max() > 0 else "he missed some of his team's last three games" if Q.at[i, "x_missed"] > 0 else None
+            if say and abs(a-b) >= max(2, .08*b) and not (g == "share" and d.position[i] == "QB"): out[i].append((abs(a-b), g, say.format("carries" if k == "rush" else "targets").replace("share of the targets", "share of the backfield work" if d.position[i] in ("RB", "FB") else "share of the targets"), a > b))
+    return {i: [[t, int(u), g] for _, g, t, u in sorted(v, reverse=True)[:2]] for i, v in out.items()}
+
 def project(d, use=USE):
     """walk forward: each block of weeks is predicted by models that have seen only earlier weeks; twelve slightly different ones are averaged, which halves the wobble three left"""
     t = d.season*100+d.week; blocks = [(s*100, (s+1)*100) for s in range(2021, SEASON)]+[(SEASON*100+a, SEASON*100+b) for a, b in ((0, 5), (5, 9), (9, 13), (13, 17), (17, 30))]
@@ -118,14 +138,41 @@ def project(d, use=USE):
         for a, b in blocks:
             tr = ok & (t < a) & (d.future == 0); te = ok & (t >= a) & (t < b)
             if not te.any(): continue
-            P = []; X_ = [c for c in X if d.loc[tr, c].nunique() > 1]
+            P = []; X_ = [c for c in X if d.loc[tr, c].nunique() > 1]; kept = []; soon = d.index[te & (d.future == 1)]
             for seed in range(12):
                 o = dict(learning_rate=.04, max_features=.4, random_state=seed, **TREES.get(k, TREES["rush"]))
                 if k == "td": P.append(HC(**o).fit(d.loc[tr, X_], d.td[tr]).predict_proba(d.loc[te, X_])[:, 1])
-                else: P.append(np.maximum(HR(loss="absolute_error", **o).fit(d.loc[tr, X_], d[STATS[k][0]][tr]).predict(d.loc[te, X_]), 1))
+                else: m = HR(loss="absolute_error", **o).fit(d.loc[tr, X_], d[STATS[k][0]][tr]); P.append(np.maximum(m.predict(d.loc[te, X_]), 1)); kept.append(m)
             out[te] = np.mean(P, axis=0)
+            if len(soon) and k in ("rush", "rec"): d.attrs.setdefault("why", {}).setdefault(k, {}).update(reasons(k, out[soon].values, d.loc[soon, X_], kept, d, d.loc[tr, X_].median()))
         d["p_"+k] = out
     return d
+
+def counts(d, use):
+    """carries, catches and pass attempts for the coming games: the middle of what we expect, from the same inputs as the yards. Shown only, never used for picks"""
+    out = {}
+    for name, col, k in (("car", "carries", "rush"), ("cat", "receptions", "rec"), ("att", "attempts", "pass")):
+        ok = role(d, k); tr = ok & (d.future == 0); te = ok & (d.future == 1); X_ = [c for c in use[k] if d.loc[tr, c].nunique() > 1]
+        if te.any(): out[name] = pd.Series(np.mean([np.maximum(HR(loss="absolute_error", learning_rate=.04, max_features=.4, random_state=s, **TREES.get(k, TREES["rush"])).fit(d.loc[tr, X_], d[col][tr]).predict(d.loc[te, X_]), 0) for s in range(6)], axis=0), index=d.index[te])
+    return out
+
+def players(d, P, inj, use):
+    """the page's player view: predicted stat line, why, his last five games next to what today's tool would have said from earlier games only, and his record in spots like the coming one"""
+    C = counts(d, use); W = d.attrs.get("why", {}); out = {}; coming = {(r.player_id, r.game_id): r.Index for r in d[d.future == 1].itertuples()}; latest = d[d.season == SEASON].groupby("player_id").tail(1); hist = {i: x for i, x in d[(d.future == 0) & d.player_id.isin({q["id"] for q in P})].groupby("player_id")}; num_ = lambda v: None if v != v else round(float(v), 1)
+    for q in P:
+        j = coming[q["id"], q["g"]]; h = hist.get(q["id"]); main = {"QB": "pass", "RB": "rush", "FB": "rush"}.get(q["pos"], "rec"); r = d.loc[j]
+        o = dict(line={n: round(float(s[j]), 1) for n, s in C.items() if j in s.index}, why={k: w for k, v in W.items() for w in [[x for x in v.get(j, []) if not (x[2] == "share" and q.get("early"))]] if w}, main=main, last=[], spots=[])
+        if h is not None:
+            for x in h.tail(5).iloc[::-1].itertuples(): o["last"].append(dict(s=int(x.season), w=int(x.week), opp=x.opponent_team, home=int(x.home), att=int(x.attempts), car=int(x.carries), cat=int(x.receptions), td=int(x.td), **{k: [int(getattr(x, STATS[k][0])), num_(getattr(x, "p_"+k))] for k in STATS}))
+            z = h[h["p_"+main].notna()]; above = z[STATS[main][0]] > z["p_"+main]; side = lambda s: np.where(s >= 3, 1, np.where(s <= -3, -1, 0)); now = None if r.f_sp != r.f_sp else int(side(r.f_sp))
+            for label, m in ((("favored by 3 or more", "in a close matchup", "an underdog by 3 or more")[{1: 0, 0: 1, -1: 2}[now]] if now is not None else None, side(z.f_sp) == now), ("at home" if r.home else "on the road", z.home == r.home)):
+                if label and m.sum() >= 5: o["spots"].append([label, int(m.sum()), int(above[m].sum())])
+        group = ("RB", "FB") if q["pos"] in ("RB", "FB") else ("WR", "TE")                # name teammates only when the report lists them out
+        if any(v[2] == "share" for w in o["why"].values() for v in w):
+            f = "f_ca" if group[0] == "RB" else "f_tg"; mates = latest[(latest.team == q["team"]) & latest.position.isin(group) & (latest.player_id != q["id"])]
+            o["out"] = [x.player_display_name for x in mates.itertuples() if (inj.get((x.player_id, int(r.week))) or [""])[0] in ("Out", "Doubtful") and getattr(x, f) >= (4 if f == "f_ca" else 3)][:3]
+        out[q["id"]] = o
+    return out
 
 class Spread:
     """how far results land from projections, learned from past predictions of similar size and made before the week in question"""
@@ -325,6 +372,8 @@ def main():
     for b in ("fanduel", "prizepicks"):
         t = Tally(); [t.add(h["price"]-1 if h["r"] == "won" else -1) for h in S["history"] if h["q"][3] == b and h.get("r") in ("won", "lost")]; R[b] = t.out() if t.n else None
     write("football/state.json", S)
+    try: write("players.json", dict(updated=iso(NOW), p=players(d, P, inj, use)))
+    except Exception as e: print("player view failed:", type(e).__name__, e)                 # extra detail only: never let it stop the page
     write("football.json", dict(updated=iso(NOW), season=SEASON, games=len(G), listed=len(S["games"]), props=total, unknown=unknown, odd=odd, hidden=hidden, period=read("football_markets.json", {}).get("period"), methods=M, fit=ch.table(), bench=sorted(map(list, bench)), learn=S.get("learn"), book=habits, acc={k: [v[0], round(v[1]/v[0], 4), round(v[2]/v[0], 4), round(v[3]/v[0], 4)] for k, v in acc.items()}, move=moves(S["history"]), bets=bets, checked=seen, odds=boards.get("t"),
         projections=sorted(P, key=lambda q: (q["t"], q["g"], -max(q.get("pass", 0), q.get("rush", 0), q.get("rec", 0)))), record=R, history=[h for h in S["history"] if h.get("r")][-40:], open=[h for h in S["history"] if not h.get("r")][-60:], recent=done[-40:], same=nf.SAME, notes=S["notes"]))
     print(len(G), "games graded,", total, "props,", unknown, "without a known name;", len(bets), "possible bets from", seen, "current props;", ch.table(), "benched", sorted(bench)); print("names to look up:", {k: v for k, v in lost.items() if v}); [print("problem:", x) for x in S["notes"]]

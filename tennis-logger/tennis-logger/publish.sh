@@ -18,7 +18,7 @@ if ! git diff --cached --quiet; then
   done
 fi
 rm -rf site; mkdir site
-for f in index.html picks.html live.html bets.html football.html log.json summary.json suggest.json football.json; do
+for f in index.html picks.html live.html bets.html football.html log.json summary.json suggest.json football.json players.json; do
   [ -f "$f" ] || continue
   if [[ $f == *.json ]] && ! python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$f"; then echo "$f is damaged, so the website was left as it was"; exit 1; fi
   cp "$f" site/

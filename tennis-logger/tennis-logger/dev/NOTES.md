@@ -71,6 +71,12 @@ The replayed record (`methods`) is rebuilt on every run. Most edges sit close to
 - It follows `open` in football.json (suggestions not graded yet, at the first line shown) plus players the owner adds, which are kept only on their device. "Most likely finish" is `likely` in live.html: yards so far plus what similar players still gained, given time left, score and start (see Dec 31, second discussion). Results on it are unofficial and never touch the record.
 - For watching only. It gives no chances and suggests no live bets; that would be a new market.
 
+## Player view (football.html, tap a name)
+players.json is written by `players` in football.py and read only when someone taps a name. It can fail without stopping the page.
+- Stat line: carries, catches and pass attempts from `counts`; yards and touchdowns as in the table. Shown only, never used for picks.
+- Why: `reasons` puts a group of inputs back to normal and looks at how far OUR number moves. Only groups and stats that helped in the games where they'd be mentioned, moves of 8% and 2 yards or more, at most two, never added up, and the input itself must have moved the same way. Workload-share reasons are hidden until the team's injury report is in.
+- Spots: counts only, 5 games or more, and the page says they don't change the prediction. Don't turn them into percentages or tips: they don't predict the next game.
+
 ## Judging the picks in 2027 (fixed Dec 31, 2026; don't move the goalposts)
 The number to watch is closing value: what the price we showed was worth by the later, sharper price. It settles far sooner than wins. All on suggestions really shown, FanDuel, first price shown.
 - Tennis (`move` in suggest.json, picks from Jan 1, 2027): look at 100, 200 and 300 picks, with a 99% range at the first two (the page does this) and 95% at 300. Wholly below zero: tell the owner day-ahead tennis picks don't work. "Promising" needs the usual way above zero and the strictest way's average (`low`) above zero. Mention picks with no closing price (`missing`). `strict` holds picks where four ways of removing Pinnacle's cut all show 1% or more and the edge is under 10%.
@@ -136,3 +142,10 @@ The number to watch is closing value: what the price we showed was worth by the 
   - A missing line as a sign someone is out: 24 hours ahead, usual starters without a line missed the game only 9% (weeks 1-8) and 16% (weeks 9-16) of the time. A posted line does mean he almost surely plays (1% missed).
   - Quarterback rushing split into scrambles, designed runs and kneel-downs: +0.54% where chosen, -0.26% after.
   - Weighting Questionable teammates by their chance of playing: no gain in the cases it was built for (-0.02%).
+- 2026-12-31 (asked for by the owner: predict what players will do from past games and situations; design and code reviewed by a second Claude; margins are 1 standard error, by game).
+  ADDED the player view above. Against a player's own recent average, 2021-2026: carries miss 9.1% smaller (18.9 margins; 8.8% in 2025-2026), catches 4.7% (18.0; 5.0%), pass attempts 5.7% (6.4; 7.3%). That isn't a comparison with bookmakers.
+  TESTED, NOT USED for predictions:
+  - * A player's own past results in similar spots (spread, opponent's defense, home or away, workload share): rushing +0.12% on 2021-2024, -0.08% on 2025-2026; receiving +0.09%, then -0.10%; passing below zero. Counting every past game equally did no better. A spot's record correlates 0.03 to 0.07 with the next game, even at 13 or more games.
+  - Similar past players in similar spots: 2.0% worse than our projection for rushing and 1.8% to 2.4% worse for receiving; added to our number, still 0.5% to 0.7% worse.
+  - Reasons: in 2025-2026 games where they'd be shown, the input groups cut misses by 9-12% (rushing share), 2-3% (receiving share and last game, rushing last game), 4-5% (own injury). Defense is mixed for rushing (0.3% and 6%), so it's worded softly, and it isn't shown for receiving.
+  The review found seven bugs before publishing, among them healthy players described as hurt and a crash that could have stopped football.json.
